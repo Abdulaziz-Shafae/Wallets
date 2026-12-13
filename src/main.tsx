@@ -8,6 +8,38 @@ const baseDefault='/wallet-base.png', maskDefault='/wallet-mask.png'
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
 const imageUrl=(key:string|null,fallback:string)=>key?'/api/images/'+key:fallback
 const errorText=(error:unknown)=>error instanceof Error?error.message:'Something went wrong.'
+type Theme='light'|'dark'|'system'
+type DialogRequest={title:string;action:string;name?:string;resolve:(value:string|null)=>void}
+
+function ThemeSwitcher({theme,onChange}:{theme:Theme;onChange:(theme:Theme)=>void}){
+  return <label className="theme-switcher" title={titleCase(theme)+' theme'}>
+    <span aria-hidden="true">{theme!=='dark'&&'☀︎'}{theme!=='light'&&'☾'}</span>
+    <select aria-label="Theme" value={theme} onChange={e=>onChange(e.target.value as Theme)}>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="system">System</option>
+    </select>
+  </label>
+}
+
+function ProjectDialog({request,onClose}:{request:DialogRequest;onClose:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null)
+  const name=useRef<HTMLInputElement>(null)
+  useEffect(()=>{dialog.current?.showModal()},[])
+  return <dialog ref={dialog} aria-labelledby="project-dialog-title" onClose={e=>{
+    request.resolve(e.currentTarget.returnValue==='confirm'?(name.current?.value.trim()??'confirmed'):null)
+    onClose()
+  }}>
+    <form method="dialog">
+      <h2 id="project-dialog-title">{request.title}</h2>
+      {request.name!==undefined&&<label className="field">Project name<input ref={name} defaultValue={request.name} maxLength={100} required autoFocus/></label>}
+      <div className="actions">
+        <button type="button" onClick={()=>dialog.current?.close()} autoFocus={request.name===undefined}>Cancel</button>
+        <button className="primary" value="confirm">{request.action}</button>
+      </div>
+    </form>
+  </dialog>
+}
 async function api<T>(path:string,method='GET',body?:unknown):Promise<T>{
   const form=body instanceof FormData
   const res=await fetch('/api'+path,{method,body:body==null?undefined:form?body:JSON.stringify(body),
@@ -72,6 +104,13 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
 }
 
 function App(){
+  const [theme,setTheme]=useState<Theme>(()=>document.documentElement.dataset.theme as Theme)
+  const [dialog,setDialog]=useState<DialogRequest|null>(null)
+  const switcher=<ThemeSwitcher theme={theme} onChange={value=>{
+    document.documentElement.dataset.theme=value
+    setTheme(value)
+    try{localStorage.setItem('wallet-grid-theme',value)}catch{}
+  }}/>
   const [page,setPage]=useState(location.pathname==='/gallery'?'gallery':'studio')
   const [auth,setAuth]=useState<boolean|null>(null)
   const [password,setPassword]=useState('')
@@ -156,9 +195,12 @@ function App(){
     if(view!==page)history.pushState({},'',view==='gallery'?'/gallery':'/')
     setPage(view);setError('');setMessage('');setExportMenu(false)
   }
-  const mayReplace=()=>!dirty||confirm('Discard unsaved changes to this artwork?')
-  function open(project:Project|null){
-    if(!mayReplace())return
+  function ask(title:string,action:string,name?:string){
+    return new Promise<string|null>(resolve=>setDialog({title,action,name,resolve}))
+  }
+  const mayReplace=async()=>!dirty||!!(await ask('Discard unsaved changes to this artwork?','Discard'))
+  async function open(project:Project|null){
+    if(!(await mayReplace()))return
     const s=project?.settings??defaults, title=project?.name??'Untitled artwork'
     setSettings(s);setName(title);setCurrent(project);setSaved(JSON.stringify([s,title]))
     setBase(null);setMask(null);setDefaultImages(false);setSelected(0);navigate('studio')
@@ -186,8 +228,8 @@ function App(){
     })
   }
   async function projectAction(project:Project,action:'rename'|'duplicate'|'delete'){
-    if(action==='delete'&&!confirm('Delete “'+project.name+'”?'))return
-    const newName=action==='rename'?prompt('Project name',project.name)?.trim():undefined
+    if(action==='delete'&&!(await ask('Delete “'+project.name+'”?','Delete')))return
+    const newName=action==='rename'?await ask('Rename project','Rename',project.name):undefined
     if(action==='rename'&&!newName)return
     await run(async()=>{
       const path='/projects/'+project.id
@@ -234,11 +276,11 @@ function App(){
   const field=(key:Measure,label:string)=><NumberField label={label} min={limits[key][0]} max={limits[key][1]} step={key==='columns'||key==='rows'?1:.1} value={settings[key]} onChange={n=>update(key,n)}/>
 
   if(auth===null)return <div className="login"><strong>Wallet Grid</strong><p>Checking session…</p></div>
-  if(!auth)return <main className="login"><div className="login-art" aria-hidden="true"><img src={baseDefault}/></div><h1>Wallet Grid</h1>
+  if(!auth)return <><header className="login-header">{switcher}</header><main className="login"><div className="login-art" aria-hidden="true"><img src={baseDefault}/></div><h1>Wallet Grid</h1>
     <form onSubmit={e=>{e.preventDefault();void run(async()=>{await api('/login','POST',{password});setAuth(true);setPassword('')})}}>
       <label className="field">Owner password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
       <button className="primary" disabled={busy}>Sign in</button>
-    </form>{error&&<p role="alert" className="error">{error}</p>}</main>
+    </form>{error&&<p role="alert" className="error">{error}</p>}</main></>
 
   return <>
     <header className="header"><div className="header-inner">
@@ -246,7 +288,8 @@ function App(){
       <nav aria-label="Main"><a href="/" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}>Studio</a>
       <a href="/gallery" aria-current={page==='gallery'?'page':undefined} onClick={e=>{e.preventDefault();navigate('gallery')}}>Gallery</a></nav>
       <div className="header-actions">
-        <button className="ghost signout" onClick={()=>{if(mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setDefaultImages(false);setSelected(0);setProjects([])})}}>Sign out</button>
+        {switcher}
+        <button className="ghost signout" onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setDefaultImages(false);setSelected(0);setProjects([])})}}>Sign out</button>
         {page==='studio'&&<>
           <div className="export"><button aria-expanded={exportMenu} onClick={()=>setExportMenu(!exportMenu)} disabled={exporting}>{exporting?'Exporting…':'Export PNG'} <span aria-hidden="true">↓</span></button>
           {exportMenu&&<div className="export-options">
@@ -258,6 +301,7 @@ function App(){
         </>}
       </div>
     </div></header>
+    {dialog&&<ProjectDialog request={dialog} onClose={()=>setDialog(null)}/>}
     <main className="workspace" inert={busy||undefined}>
       {error&&<div role="alert" className="notice error">{error}</div>}
       {message&&<div role="status" className="notice">{message}</div>}
