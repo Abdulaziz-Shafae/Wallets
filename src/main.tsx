@@ -1,0 +1,329 @@
+import React,{useEffect,useRef,useState} from 'react'
+import {createRoot} from 'react-dom/client'
+import {defaults,hexPattern,layout,limits,maxFileBytes,maxImageEdge,maxImagePixels,measure,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop} from './model'
+import {canvas,colorChart,download,drawArtwork,loadAssets,png,type Assets} from './render'
+import './style.css'
+
+const baseDefault='/wallet-base.png', maskDefault='/wallet-mask.png'
+const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
+const imageUrl=(key:string|null,fallback:string)=>key?'/api/images/'+key:fallback
+const errorText=(error:unknown)=>error instanceof Error?error.message:'Something went wrong.'
+async function api<T>(path:string,method='GET',body?:unknown):Promise<T>{
+  const form=body instanceof FormData
+  const res=await fetch('/api'+path,{method,body:body==null?undefined:form?body:JSON.stringify(body),
+    headers:body!=null&&!form?{'Content-Type':'application/json'}:undefined})
+  if(!res.ok){
+    if(res.status===401&&path!=='/login'&&path!=='/session') window.dispatchEvent(new Event('wallet-session-expired'))
+    const result=await res.json().catch(()=>null) as {error?:string}|null
+    throw Error(result?.error??'The server is unavailable. Try again.')
+  }
+  return res.json()
+}
+
+function NumberField({label,value,min,max,step=.1,onChange}:{label:string;value:number;min:number;max:number;step?:number;onChange:(value:number)=>void}){
+  const [draft,setDraft]=useState(String(value))
+  useEffect(()=>setDraft(String(value)),[value])
+  return <label className="field"><span>{label}</span><input type="number" min={min} max={max} step={step} value={draft}
+    onChange={e=>{const text=e.target.value;setDraft(text);const n=Number(text);if(text&&n>=min&&n<=max)onChange(n)}}
+    onBlur={()=>{if(draft.trim()&&Number.isFinite(Number(draft)))onChange(Number(draft));setDraft(String(Math.max(min,Math.min(max,draft.trim()?Number(draft)||0:value))))}}/></label>
+}
+function HexField({color,onChange}:{color:string;onChange:(color:string)=>void}){
+  const [draft,setDraft]=useState(color)
+  useEffect(()=>setDraft(color),[color])
+  return <input className="hex" aria-label="HEX color" value={draft} maxLength={7} onBlur={()=>setDraft(color)}
+    onChange={e=>{setDraft(e.target.value);if(hexPattern.test(e.target.value))onChange(e.target.value.toUpperCase())}}/>
+}
+function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:Partial<Settings>)=>void}){
+  const bar=useRef<HTMLDivElement>(null)
+  const stops=settings.stops
+  const set=(i:number,patch:Partial<Stop>)=>onChange({stops:stops.map((s,j)=>i===j?{...s,...patch}:s)})
+  const ordered=sorted(stops)
+  const samples=Array.from({length:101},(_,i)=>sample(ordered,i)+' '+i+'%')
+  for(const position of new Set(ordered.map(s=>s.position))){
+    const at=ordered.filter(s=>s.position===position)
+    if(at.length>1||!Number.isInteger(position)) samples.push(...at.map(s=>s.color+' '+position+'%'))
+  }
+  samples.sort((a,b)=>parseFloat(a.split(' ')[1])-parseFloat(b.split(' ')[1]))
+  return <section><h2>Gradient</h2><div className="direction" aria-label="Gradient direction">
+    {(['horizontal','vertical','diagonal'] as const).map(d=><button type="button" key={d} aria-pressed={settings.direction===d} onClick={()=>onChange({direction:d})}>{titleCase(d)}</button>)}
+  </div><div className="gradient" ref={bar} style={{background:'linear-gradient(90deg, '+samples.join(',')+')'}}>
+    {stops.map((stop,i)=><button className="stop-marker" key={i} aria-label={'Move color stop '+(i+1)} style={{left:stop.position+'%',background:stop.color}}
+      onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();set(i,{position:Math.max(0,Math.min(100,stop.position+(e.key==='ArrowLeft'?-1:1)))})}}}
+      onPointerDown={e=>e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={e=>{if(!e.currentTarget.hasPointerCapture(e.pointerId)||!bar.current)return
+        const r=bar.current.getBoundingClientRect()
+        set(i,{position:Math.round(Math.min(100,Math.max(0,(e.clientX-r.left)/r.width*100)))})
+      }}/>)}
+  </div>
+  <div className="stop-list">{stops.map((stop,i)=><div className="stop" key={i}>
+    <input type="color" aria-label={'Color stop '+(i+1)} value={stop.color} onChange={e=>set(i,{color:e.target.value.toUpperCase()})}/>
+    <HexField color={stop.color} onChange={color=>set(i,{color})}/>
+    <NumberField label="Position (%)" min={0} max={100} value={stop.position} onChange={position=>set(i,{position})}/>
+    <button className="remove" title="Remove stop" aria-label={'Remove stop '+(i+1)} disabled={stops.length<=2} onClick={()=>onChange({stops:stops.filter((_,j)=>i!==j)})}>×</button>
+  </div>)}</div><div className="actions">
+    <button disabled={stops.length>=10} onClick={()=>{
+      const points=[0,...ordered.map(s=>s.position),100]
+      let index=1
+      for(let j=2;j<points.length;j++) if(points[j]-points[j-1]>points[index]-points[index-1])index=j
+      const position=(points[index]+points[index-1])/2
+      onChange({stops:[...stops,{position,color:sample(ordered,position)}]})
+    }}>+ Add stop</button><button onClick={()=>onChange({stops:reverse(stops)})}>Reverse</button>
+  </div></section>
+}
+
+function App(){
+  const [page,setPage]=useState(location.pathname==='/gallery'?'gallery':'studio')
+  const [auth,setAuth]=useState<boolean|null>(null)
+  const [password,setPassword]=useState('')
+  const [settings,setSettings]=useState<Settings>(defaults)
+  const [name,setName]=useState('Untitled artwork')
+  const [current,setCurrent]=useState<Project|null>(null)
+  const [projects,setProjects]=useState<Project[]>([])
+  const [saved,setSaved]=useState('')
+  const [base,setBase]=useState<File|null>(null),[mask,setMask]=useState<File|null>(null)
+  const [defaultImages,setDefaultImages]=useState(false)
+  const [assets,setAssets]=useState<Assets|null>(null)
+  const [imageError,setImageError]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState('')
+  const [busy,setBusy]=useState(false),[selected,setSelected]=useState(0)
+  const [exporting,setExporting]=useState(false),[exportMenu,setExportMenu]=useState(false)
+  const [longest,setLongest]=useState(900)
+  const preview=useRef<HTMLCanvasElement>(null), stage=useRef<HTMLDivElement>(null)
+  const [baseObject,setBaseObject]=useState(''),[maskObject,setMaskObject]=useState('')
+  useEffect(()=>{if(!base){setBaseObject('');return}const url=URL.createObjectURL(base);setBaseObject(url);return ()=>URL.revokeObjectURL(url)},[base])
+  useEffect(()=>{if(!mask){setMaskObject('');return}const url=URL.createObjectURL(mask);setMaskObject(url);return ()=>URL.revokeObjectURL(url)},[mask])
+  const baseKey=defaultImages?null:current?.base??null,maskKey=defaultImages?null:current?.mask??null
+  const baseSrc=baseObject||imageUrl(baseKey,baseDefault), maskSrc=maskObject||imageUrl(maskKey,maskDefault)
+  const signature=JSON.stringify([settings,name])
+  const dirty=signature!==(saved||JSON.stringify([defaults,'Untitled artwork']))||!!base||!!mask||defaultImages
+  const grid=layout(settings)
+  const wallet=grid.wallets[selected-1]
+  const tooWide=grid.width>settings.width,tooTall=grid.height>settings.height
+  const set=(patch:Partial<Settings>)=>setSettings(s=>({...s,...patch}))
+  const update=(key:Measure,value:number)=>setSettings(s=>measure(s,key,value))
+
+  useEffect(()=>{
+    api('/session').then(()=>setAuth(true)).catch(e=>{setAuth(false);if(e.message!=='Sign in required.')setError(errorText(e))})
+    const expired=()=>{setAuth(false);setError('Your session expired. Sign in again to continue editing.')}
+    addEventListener('wallet-session-expired',expired)
+    return ()=>removeEventListener('wallet-session-expired',expired)
+  },[])
+  useEffect(()=>{
+    if(!auth)return
+    let live=true
+    setAssets(null);setImageError('')
+    loadAssets(baseSrc,maskSrc).then(a=>{if(live)setAssets(a)}).catch(e=>{if(live)setImageError(errorText(e))})
+    return ()=>{live=false}
+  },[auth,baseSrc,maskSrc])
+  useEffect(()=>{
+    if(!auth||page!=='studio'||!stage.current)return
+    const el=stage.current
+    const observer=new ResizeObserver(()=>{
+      const w=Math.min(el.clientWidth-28,660), h=Math.max(245,Math.min(innerHeight-245,640))
+      const scale=Math.min(w/settings.width,h/settings.height)
+      setLongest(Math.max(1,Math.round(scale*Math.max(settings.width,settings.height))))
+    })
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[auth,page,settings.width,settings.height])
+  useEffect(()=>{
+    if(preview.current&&assets&&page==='studio'){
+      const frame=requestAnimationFrame(()=>{
+        if(preview.current)drawArtwork(preview.current,settings,assets,Math.round(longest*Math.min(devicePixelRatio,2)),selected,true)
+      })
+      return ()=>cancelAnimationFrame(frame)
+    }
+  },[assets,settings,page,longest,selected])
+  useEffect(()=>{
+    if(!dirty)return
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''}
+    addEventListener('beforeunload',warn)
+    return ()=>removeEventListener('beforeunload',warn)
+  },[dirty])
+  useEffect(()=>{
+    if(page==='gallery'&&auth){
+      let live=true
+      api<Project[]>('/projects').then(items=>{if(live)setProjects(items)}).catch(e=>{if(live)setError(errorText(e))})
+      return ()=>{live=false}
+    }
+  },[auth,page])
+  useEffect(()=>{
+    const route=()=>setPage(location.pathname==='/gallery'?'gallery':'studio')
+    addEventListener('popstate',route)
+    return ()=>removeEventListener('popstate',route)
+  },[])
+
+  function navigate(view:string){
+    if(view!==page)history.pushState({},'',view==='gallery'?'/gallery':'/')
+    setPage(view);setError('');setMessage('');setExportMenu(false)
+  }
+  const mayReplace=()=>!dirty||confirm('Discard unsaved changes to this artwork?')
+  function open(project:Project|null){
+    if(!mayReplace())return
+    const s=project?.settings??defaults, title=project?.name??'Untitled artwork'
+    setSettings(s);setName(title);setCurrent(project);setSaved(JSON.stringify([s,title]))
+    setBase(null);setMask(null);setDefaultImages(false);setSelected(0);navigate('studio')
+  }
+  async function run(fn:()=>Promise<void>){
+    setBusy(true);setError('');setMessage('')
+    try{await fn()}catch(e){setError(errorText(e))}finally{setBusy(false)}
+  }
+  async function storeProject(asNew=false){
+    if(!assets)return
+    if(!name.trim()){setError('Enter a project name.');return}
+    await run(async()=>{
+      const image=canvas(1,1);drawArtwork(image,settings,assets,420)
+      const form=new FormData()
+      form.set('name',name.trim());form.set('settings',JSON.stringify(settings))
+      form.set('thumbnail',await png(image),'thumbnail.png')
+      for(const [key,file,existing] of [['base',base,baseKey],['mask',mask,maskKey]] as const){
+        if(file)form.set(key,file)
+        else if(existing)form.set(key,existing)
+      }
+      const existing=!asNew&&current
+      const p=await api<Project>(existing?'/projects/'+existing.id:'/projects',existing?'PUT':'POST',form)
+      setCurrent(p);setName(p.name);setSaved(JSON.stringify([p.settings,p.name]))
+      setBase(null);setMask(null);setDefaultImages(false);setMessage('Project saved.')
+    })
+  }
+  async function projectAction(project:Project,action:'rename'|'duplicate'|'delete'){
+    if(action==='delete'&&!confirm('Delete “'+project.name+'”?'))return
+    const newName=action==='rename'?prompt('Project name',project.name)?.trim():undefined
+    if(action==='rename'&&!newName)return
+    await run(async()=>{
+      const path='/projects/'+project.id
+      if(action==='delete')await api(path,'DELETE')
+      if(action==='duplicate')await api(path+'/duplicate','POST')
+      if(action==='rename'){
+        const updated=await api<Project>(path,'PATCH',{name:newName})
+        if(current?.id===project.id){
+          setCurrent(updated)
+          if(name===project.name)setName(updated.name)
+          const [savedSettings]=JSON.parse(saved)
+          setSaved(JSON.stringify([savedSettings,updated.name]))
+        }
+      }
+      if(action==='delete'&&current?.id===project.id)setCurrent(null)
+      setProjects(await api<Project[]>('/projects'))
+    })
+  }
+  function pick(file:File|undefined,type:'base'|'mask'){
+    if(!file)return
+    setError('')
+    void (async()=>{
+      if(!['image/png','image/webp','image/jpeg'].includes(file.type)||file.size>maxFileBytes)
+        throw Error('Choose a PNG, WebP, or JPEG up to 10 MB.')
+      if(type==='mask'&&file.type==='image/jpeg')throw Error('Use a transparent PNG or WebP for the Top mask.')
+      const image=await createImageBitmap(file)
+      const width=image.width,height=image.height
+      image.close()
+      if(width<16||height<16||width>maxImageEdge||height>maxImageEdge||width*height>maxImagePixels)
+        throw Error('Images must be 16–6000 pixels per side and at most 16 megapixels.')
+      if(type==='base')setBase(file)
+      else setMask(file)
+    })().catch(e=>setError(errorText(e)))
+  }
+  async function exportImage(size:number){
+    if(!assets&&size)return
+    setExportMenu(false);setExporting(true);setError('')
+    try{
+      const image=size?canvas(1,1):colorChart(settings)
+      if(size&&assets)drawArtwork(image,settings,assets,size)
+      download(await png(image),(name.trim()||'wallet-grid')+(size?'':' - color reference')+'.png')
+    }catch(e){setError(errorText(e))}finally{setExporting(false)}
+  }
+  const field=(key:Measure,label:string)=><NumberField label={label} min={limits[key][0]} max={limits[key][1]} step={key==='columns'||key==='rows'?1:.1} value={settings[key]} onChange={n=>update(key,n)}/>
+
+  if(auth===null)return <div className="login"><strong>Wallet Grid</strong><p>Checking session…</p></div>
+  if(!auth)return <main className="login"><div className="login-art" aria-hidden="true"><img src={baseDefault}/></div><h1>Wallet Grid</h1>
+    <form onSubmit={e=>{e.preventDefault();void run(async()=>{await api('/login','POST',{password});setAuth(true);setPassword('')})}}>
+      <label className="field">Owner password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
+      <button className="primary" disabled={busy}>Sign in</button>
+    </form>{error&&<p role="alert" className="error">{error}</p>}</main>
+
+  return <>
+    <header className="header"><div className="header-inner">
+      <a className="brand" href="/" onClick={e=>{e.preventDefault();navigate('studio')}}><span className="brand-icon" aria-hidden="true"><i/><i/><i/><i/></span>Wallet Grid</a>
+      <nav aria-label="Main"><a href="/" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}>Studio</a>
+      <a href="/gallery" aria-current={page==='gallery'?'page':undefined} onClick={e=>{e.preventDefault();navigate('gallery')}}>Gallery</a></nav>
+      <div className="header-actions">
+        <button className="ghost signout" onClick={()=>{if(mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setDefaultImages(false);setSelected(0);setProjects([])})}}>Sign out</button>
+        {page==='studio'&&<>
+          <div className="export"><button aria-expanded={exportMenu} onClick={()=>setExportMenu(!exportMenu)} disabled={exporting}>{exporting?'Exporting…':'Export PNG'} <span aria-hidden="true">↓</span></button>
+          {exportMenu&&<div className="export-options">
+            <button disabled={!assets} onClick={()=>void exportImage(1600)}>Standard · 1600 px</button>
+            <button disabled={!assets} onClick={()=>void exportImage(4000)}>High resolution · 4000 px</button>
+            <button onClick={()=>void exportImage(0)}>Color reference</button>
+          </div>}</div>
+          <button className="primary" disabled={busy||!assets} onClick={()=>void storeProject()}>Save project</button>
+        </>}
+      </div>
+    </div></header>
+    <main className="workspace" inert={busy||undefined}>
+      {error&&<div role="alert" className="notice error">{error}</div>}
+      {message&&<div role="status" className="notice">{message}</div>}
+      {page==='gallery'?<>
+        <div className="title-row"><h1>Gallery</h1><button className="primary" onClick={()=>open(null)}>New project</button></div>
+        {projects.length===0&&<p className="muted">Saved projects will appear here.</p>}
+        <div className="gallery">{projects.map(p=><article key={p.id}>
+          <button className="thumbnail" aria-label={'Open '+p.name} onClick={()=>open(p)}><img alt="" src={imageUrl(p.thumbnail,'')} loading="lazy"/></button>
+          <div className="project-info"><button className="project-name" onClick={()=>open(p)}>{p.name}</button>
+            <p>{new Date(p.updated).toLocaleDateString()} · {p.settings.rows*p.settings.columns} wallets</p>
+            <div className="actions">{(['rename','duplicate','delete'] as const).map(action=><button key={action} onClick={()=>void projectAction(p,action)}>{titleCase(action)}</button>)}</div>
+          </div></article>)}</div>
+      </>:<>
+        <div className="title-row"><div><h1>Studio</h1><p className="subtitle">Plan and color your wallet artwork.</p></div>
+          <button onClick={()=>open(null)}>+ New project</button></div>
+        <div className="studio">
+          <div className="artwork">
+            <div className="artwork-head"><label className="project-title"><span className="sr-only">Project name</span><input maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
+              <span className="muted">{dirty?'Unsaved changes':current?'Saved project':'New artwork'}</span></div>
+            <div className="stage" ref={stage}>
+              {assets?<canvas aria-label="Artwork preview. Select wallets using the color reference." ref={preview}
+                style={{width:longest*settings.width/Math.max(settings.width,settings.height),height:longest*settings.height/Math.max(settings.width,settings.height)}}
+                onClick={e=>{
+                  const r=e.currentTarget.getBoundingClientRect()
+                  const x=(e.clientX-r.left)/r.width*settings.width,y=(e.clientY-r.top)/r.height*settings.height
+                  const found=grid.wallets.find(p=>x>=p.x&&x<=p.x+settings.walletWidth&&y>=p.y&&y<=p.y+settings.walletHeight)
+                  setSelected(found?.number??0)
+                }}/>:<p className="muted">{imageError||'Preparing wallet images…'}</p>}
+            </div>
+            <div className="artwork-foot"><span>{settings.width} × {settings.height} cm</span><span>{settings.columns} × {settings.rows} grid · {grid.wallets.length} wallets</span></div>
+            {wallet&&<div className="selected" aria-live="polite"><i style={{background:wallet.color}}/><div><strong>Wallet {wallet.number}</strong><br/><span>Row {wallet.row}, column {wallet.column} · {wallet.color} · RGB {rgb(wallet.color).join(', ')}</span></div>
+              <button onClick={()=>void navigator.clipboard.writeText(wallet.color).then(()=>setMessage('Copied '+wallet.color+'.')).catch(()=>setError('Select the HEX value to copy it.'))}>Copy HEX</button>
+              <button className="remove" aria-label="Clear selection" onClick={()=>setSelected(0)}>×</button>
+            </div>}
+            <details className="reference"><summary>Color reference</summary>
+              <div className="reference-scroll"><div className="reference-grid" style={{gridTemplateColumns:'repeat('+settings.columns+',minmax(76px,1fr))'}}>
+                {grid.wallets.map(w=><button key={w.number} aria-pressed={selected===w.number} onClick={()=>setSelected(w.number)}><i style={{background:w.color}}/><span>{w.number} · {w.color}</span></button>)}
+              </div></div>
+              <button onClick={()=>void exportImage(0)}>Export color reference</button>
+            </details>
+          </div>
+          <aside aria-label="Artwork settings" className="settings">
+            <section><h2>Canvas <small>cm</small></h2><div className="two">{field('width','Width')}{field('height','Height')}</div></section>
+            <section><h2>Wallet grid <small>{grid.wallets.length} wallets</small></h2>
+              <div className="two">{field('columns','Columns')}{field('rows','Rows')}{field('walletWidth','Wallet width (cm)')}{field('walletHeight','Wallet height (cm)')}</div>
+            </section>
+            <section><h2>Spacing <small>cm</small></h2>
+              <div className="spacing">{field('gapX','Horizontal')}<button className="lock" aria-pressed={settings.locked} aria-label="Lock spacing" onClick={()=>set({locked:!settings.locked,...(settings.locked?{}:{gapY:settings.gapX})})}>{settings.locked?'Linked':'Unlinked'}</button>{field('gapY','Vertical')}</div>
+              {(tooWide||tooTall)&&<div className="warning" role="status"><strong>{tooWide&&tooTall?'Width and height exceed':tooWide?'Width exceeds':'Height exceeds'} the canvas.</strong>
+                <p>Canvas {settings.width} × {settings.height} cm. Grid requires {grid.width} × {grid.height} cm.</p>
+                <button disabled={grid.width>300||grid.height>300} onClick={()=>set({width:grid.width,height:grid.height})}>Fit canvas to grid</button>
+              </div>}
+            </section>
+            <GradientEditor settings={settings} onChange={set}/>
+            <section><details><summary>Wallet images</summary><div className="asset-grid">
+              {([['Base image',baseSrc,'base'],['Top mask',maskSrc,'mask']] as const).map(([label,src,type])=><label className="field" key={type}>{label}<img src={src} alt={label}/>
+                <input aria-label={'Upload '+label} type="file" accept={type==='base'?'image/png,image/webp,image/jpeg':'image/png,image/webp'} onChange={e=>{pick(e.currentTarget.files?.[0],type);e.currentTarget.value=''}}/>
+              </label>)}
+            </div>{imageError&&<p className="error" role="alert">{imageError}</p>}<button onClick={()=>{setBase(null);setMask(null);setDefaultImages(!!current?.base||!!current?.mask)}}>Restore defaults</button></details></section>
+            <section className="settings-bottom"><label className="check"><input type="checkbox" checked={settings.numbers} onChange={e=>set({numbers:e.target.checked})}/>Show wallet numbers</label>
+              {current&&<button disabled={!assets||busy} onClick={()=>void storeProject(true)}>Save as new</button>}
+            </section>
+          </aside>
+        </div>
+      </>}
+    </main>
+  </>
+}
+createRoot(document.getElementById('root')!).render(<App/>)

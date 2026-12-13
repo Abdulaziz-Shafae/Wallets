@@ -1,0 +1,11 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "wallet-grid-api",
+  "main": "index.ts",
+  "compatibility_date": "2026-12-13",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": {"enabled": true, "traces": {"enabled": true, "head_sampling_rate": 0.1}},
+  "d1_databases": [{"binding":"DB","database_name":"wallet-grid-db","database_id":"00000000-0000-4000-8000-000000000001"}],
+  "r2_buckets": [{"binding":"ASSETS","bucket_name":"wallet-grid-assets"}]
+}
