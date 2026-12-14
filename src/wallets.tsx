@@ -3,6 +3,7 @@ import {api} from './api'
 import {NumberField} from './controls'
 import {limits,maxFileBytes,maxImageEdge,maxImagePixels,originalWallet,type WalletType} from './model'
 import {loadAssets} from './render'
+import {afterDialogClose,Button} from './ui'
 
 export const baseDefault='/wallet-base.png',maskDefault='/wallet-mask.png'
 export const imageUrl=(key:string|null,fallback:string)=>key?'/api/images/'+key:fallback
@@ -51,7 +52,7 @@ function WalletForm({onSaved,onCancel}:{onSaved:(wallet:WalletType)=>void;onCanc
       <label className="field">Top mask<input name="mask" type="file" accept="image/png,image/webp" required/></label>
     </div>
     {error&&<p className="error" role="alert">{error}</p>}
-    <div className="actions"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button><button className="primary" disabled={busy||!name.trim()}>{busy?'Saving…':'Save wallet'}</button></div>
+    <div className="actions"><button className="ghost" type="button" disabled={busy} onClick={onCancel}>Cancel</button><Button className="primary" pending={busy} disabled={!name.trim()}>{busy?'Saving…':'Save wallet'}</Button></div>
   </form>
 }
 
@@ -62,14 +63,16 @@ export function WalletDialog({add, onClose, onSelect, onChanged}:{
   const [showAdd,setShowAdd]=useState(add),[wallets,setWallets]=useState<WalletType[]>([originalWallet])
   const [editing,setEditing]=useState<{wallet:WalletType;action:'rename'|'delete'}|null>(null)
   const [name,setName]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [loading,setLoading]=useState(!add)
   async function refresh(){
     try{setWallets([originalWallet,...await api<WalletType[]>('/wallets')])}
     catch(error){setError(errorText(error))}
+    finally{setLoading(false)}
   }
   useEffect(()=>{dialog.current?.showModal();if(!add)void refresh()},[add])
   const close=()=>dialog.current?.close()
-  return <dialog className="wallet-dialog" ref={dialog} onClose={onClose} aria-labelledby="wallet-dialog-title">
-    <h2 id="wallet-dialog-title">{showAdd?'Add new wallet':'Manage wallets'}</h2>
+  return <dialog className="wallet-dialog" ref={dialog} onClose={e=>afterDialogClose(e.currentTarget,onClose)} aria-labelledby="wallet-dialog-title">
+    <h2 id="wallet-dialog-title">{showAdd?'Add new wallet':'Wallet library'}</h2>
     {error&&<p className="error" role="alert">{error}</p>}
     {showAdd?<WalletForm onCancel={()=>add?close():setShowAdd(false)} onSaved={wallet=>{onChanged?.();onSelect(wallet);close()}}/>:<>
       {editing?<form onSubmit={async e=>{
@@ -81,19 +84,20 @@ export function WalletDialog({add, onClose, onSelect, onChanged}:{
         }catch(error){setError(errorText(error))}finally{setBusy(false)}
       }}>
         {editing.action==='rename'?<label className="field">Wallet name<input value={name} onChange={e=>setName(e.target.value)} maxLength={100} required autoFocus/></label>:<p>Delete “{editing.wallet.name}” from the library?</p>}
-        <div className="actions"><button type="button" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button><button className="primary" disabled={busy}>{editing.action==='rename'?'Rename':'Delete'}</button></div>
+        <div className="actions"><button type="button" disabled={busy} onClick={()=>setEditing(null)}>Cancel</button><Button className={editing.action==='delete'?'destructive':'primary'} pending={busy}>{editing.action==='rename'?'Rename':'Delete'}</Button></div>
       </form>:<>
+        {loading&&<p className="stage-status muted" role="status"><span className="spinner"/>Loading wallets…</p>}
         <div className="wallet-list">{wallets.map(wallet=><div key={wallet.id} className="wallet-list-row">
           <WalletDetails wallet={wallet}/>
           <div className="actions">
             <button onClick={()=>{onSelect(wallet);close()}}>Use wallet</button>
             {wallet.id!==originalWallet.id&&<>
               <button onClick={()=>{setName(wallet.name);setEditing({wallet,action:'rename'})}}>Rename</button>
-              <button disabled={wallet.used} title={wallet.used?'Used by a saved project':undefined} onClick={()=>setEditing({wallet,action:'delete'})}>Delete</button>
+              <button className="ghost danger-text" disabled={wallet.used} title={wallet.used?'Used by a saved project':undefined} onClick={()=>setEditing({wallet,action:'delete'})}>Delete</button>
             </>}
           </div>
         </div>)}</div>
-        <div className="actions"><button onClick={close}>Close</button><button className="primary" onClick={()=>setShowAdd(true)}>+ Add new wallet</button></div>
+        <div className="actions"><button className="ghost" onClick={close}>Close</button><Button className="primary" icon="plus" onClick={()=>setShowAdd(true)}>Add new wallet</Button></div>
       </>}
     </>}
   </dialog>

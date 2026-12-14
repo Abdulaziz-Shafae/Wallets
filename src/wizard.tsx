@@ -5,8 +5,10 @@ import {NumberField} from './controls'
 import {defaults,limits,measure,originalWallet,type Measure,type Project,type Settings,type WalletType} from './model'
 import {canvas,drawArtwork,loadAssets,png,type Assets} from './render'
 import {errorText,WalletDetails,WalletDialog,walletImages} from './wallets'
+import {Button,Icon} from './ui'
 
 const titles=['What is your canvas size?','Which wallet will you use?','How many wallets?','How much space between wallets?','Name your artwork.']
+const steps=['Canvas','Wallet','Arrangement','Spacing','Review']
 const format=new Intl.NumberFormat('en',{maximumFractionDigits:6})
 function Preview({settings,assets,label='Artwork preview'}:{settings:Settings;assets?:Assets;label?:string}){
   const ref=useRef<HTMLCanvasElement>(null)
@@ -27,7 +29,8 @@ function Margins({settings,fix='Reduce spacing or go back to change the arrangem
 }
 
 export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:(p:Project)=>void}){
-  const [step,setStep]=useState(0),[settings,setSettings]=useState(defaults),[name,setName]=useState('')
+  const [step,setStep]=useState(0),[direction,setDirection]=useState('forward')
+  const [settings,setSettings]=useState(defaults),[name,setName]=useState('')
   const [wallet,setWallet]=useState(originalWallet),[wallets,setWallets]=useState<WalletType[]>([originalWallet])
   const [newWallet,setNewWallet]=useState(false),[assetState,setAssetState]=useState<{id:string;assets:Assets}|null>(null)
   const [imageError,setImageError]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false)
@@ -44,7 +47,10 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
     catch(error){setError(errorText(error))}
   }
   useEffect(()=>{void refresh()},[])
-  useEffect(()=>{heading.current?.focus()},[step])
+  useEffect(()=>{
+    heading.current?.focus({preventScroll:true})
+    window.scrollTo(0,0)
+  },[step])
   useEffect(()=>{
     let live=true
     setImageError('')
@@ -70,6 +76,7 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
       const suggested=suggestions.find(item=>item.label==='Balanced arrangement')??suggestions.at(-1)
       if(suggested)setSettings(s=>({...s,columns:suggested.columns,rows:suggested.rows}))
     }
+    setDirection('forward')
     setStep(step+1)
   }
   async function create(){
@@ -86,7 +93,13 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
     }catch(error){setError(errorText(error))}finally{setBusy(false)}
   }
   return <section className="wizard" aria-label="New project">
-    <div className="wizard-progress"><span>Step {step+1} of 5</span><progress max={5} value={step+1} aria-label="Project setup progress"/></div>
+    <div className="wizard-progress">
+      <ol aria-label="Project setup progress">{steps.map((label,i)=><li key={label} aria-current={i===step?'step':undefined} className={i<step?'complete':undefined}>
+        <span className="step-number">{i<step?<Icon name="check"/>:i+1}</span><span>{label}</span>
+      </li>)}</ol>
+      <div className="progress-track" aria-hidden="true"><span style={{width:(step+1)*20+'%'}}/></div>
+    </div>
+    <div className="wizard-body" key={step} data-direction={direction}>
     <h1 ref={heading} tabIndex={-1}>{titles[step]}</h1>
     {error&&<p className="notice error" role="alert">{error}</p>}
     {imageError&&step>0&&<p className="notice error" role="alert">{imageError}</p>}
@@ -100,31 +113,33 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
       <WalletDetails wallet={wallet}/>
     </div>}
     {step===2&&<>
-      {suggestions.length>0&&<div className="arrangements">{suggestions.map(({label,columns,rows})=>{
-        const preview={...settings,columns,rows,gapX:defaults.gapX,gapY:defaults.gapY,locked:true}
-        return <button key={label} aria-pressed={settings.columns===columns&&settings.rows===rows} onClick={()=>{
-          setSettings(s=>({...s,columns,rows}))
-          setChosenArrangement(true)
-        }}>
-          <strong>{label}</strong><Preview settings={preview} assets={assets}/>
-          <span>{columns} × {rows} · {columns*rows} wallets</span><Margins settings={preview}/>
-        </button>
-      })}</div>}
       {!possible&&<p className="warning" role="alert">This wallet is larger than the canvas. Go back to choose a smaller wallet or increase the canvas size.</p>}
       <div className="wizard-split current-arrangement">
-        <div>
+        <div className="arrangement-controls">
           <h2>Current arrangement</h2>
           <div className="two">{field('columns','Columns')}{field('rows','Rows')}</div>
-          <p className="muted wizard-margins" aria-live="polite">{settings.columns*settings.rows} wallets</p>
+          <p className="arrangement-count" aria-live="polite">{settings.columns*settings.rows} wallets</p>
           {possible&&(manualPossible
             ?<Margins settings={settings} fix="Adjust the spacing in the next step."/>
             :<p className="warning" role="alert">This many wallets cannot fit even with zero spacing. Reduce the rows or columns.</p>)}
         </div>
         {possible&&<Preview settings={settings} assets={assets} label="Current arrangement preview"/>}
       </div>
+      {suggestions.length>0&&<section className="suggested"><h2>Suggested arrangements</h2><div className="arrangements">{suggestions.map(({label,columns,rows})=>{
+        const preview={...settings,columns,rows}
+        const selected=settings.columns===columns&&settings.rows===rows
+        return <button key={label} aria-pressed={selected} onClick={()=>{
+          setSettings(s=>({...s,columns,rows}))
+          setChosenArrangement(true)
+        }}>
+          <span className="suggestion-heading"><strong>{label}</strong>{selected&&<Icon name="check"/>}</span>
+          <Preview settings={preview} assets={assets}/>
+          <span>{columns} × {rows} · {columns*rows} wallets</span><Margins settings={preview}/>
+        </button>
+      })}</div></section>}
     </>}
     {step===3&&<div className="wizard-split"><div>
-      <div className="spacing">{field('gapX','Horizontal spacing (cm)')}<button className="lock" aria-label="Lock spacing" aria-pressed={settings.locked} onClick={()=>setSettings(s=>({...s,locked:!s.locked,...(s.locked?{}:{gapY:s.gapX})}))}>{settings.locked?'Linked':'Unlinked'}</button>{field('gapY','Vertical spacing (cm)')}</div>
+      <div className="spacing">{field('gapX','Horizontal spacing (cm)')}<Button className="lock icon-button" icon={settings.locked?'link':'unlink'} aria-label="Lock spacing" title={settings.locked?'Linked spacing':'Independent spacing'} aria-pressed={settings.locked} onClick={()=>setSettings(s=>({...s,locked:!s.locked,...(s.locked?{}:{gapY:s.gapX})}))}/>{field('gapY','Vertical spacing (cm)')}</div>
       <Margins settings={settings}/>
     </div><Preview settings={settings} assets={assets}/></div>}
     {step===4&&<div className="wizard-split"><div>
@@ -135,12 +150,13 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
         <dt>Arrangement</dt><dd>{settings.columns} columns × {settings.rows} rows · {settings.columns*settings.rows} wallets</dd>
         <dt>Spacing</dt><dd>{settings.gapX} cm horizontal · {settings.gapY} cm vertical</dd>
       </dl></div><Preview settings={settings} assets={assets}/></div>}
+    </div>
     <div className="wizard-actions">
-      <button disabled={busy} onClick={onCancel}>Cancel</button>
+      <button className="ghost" disabled={busy} onClick={onCancel}>Cancel</button>
       <div className="actions">
-        <button disabled={!step||busy} onClick={()=>setStep(step-1)}>Back</button>
-        {step<4?<button className="primary" disabled={!canContinue} onClick={advance}>Continue</button>:
-          <button className="primary" disabled={busy||!fits||!name.trim()||!assets} onClick={()=>void create()}>{busy?'Creating…':'Create Project'}</button>}
+        <Button icon="back" disabled={!step||busy} onClick={()=>{setDirection('back');setStep(step-1)}}>Back</Button>
+        {step<4?<Button className="primary forward" icon="forward" disabled={!canContinue} onClick={advance}>Continue</Button>:
+          <Button className="primary" icon="check" pending={busy} disabled={!fits||!name.trim()||!assets} onClick={()=>void create()}>{busy?'Creating…':'Create project'}</Button>}
       </div>
     </div>
     {newWallet&&<WalletDialog add onClose={()=>setNewWallet(false)} onSelect={selectWallet} onChanged={()=>void refresh()}/>}
