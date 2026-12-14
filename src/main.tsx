@@ -1,24 +1,20 @@
-import React,{useEffect,useRef,useState} from 'react'
+import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {flushSync} from 'react-dom'
 import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
-import {canvas,colorChart,download,drawArtwork,loadAssets,png,type Assets} from './render'
+import {canvas,colorChart,download,drawArtwork,png} from './render'
 import {api} from './api'
 import {NumberField} from './controls'
 import {baseDefault,checkUpload,errorText,imageUrl,maskDefault,WalletDialog} from './wallets'
 import {ProjectWizard} from './wizard'
 import type {LayeredExportOption} from './layeredExport'
 import {afterDialogClose,Button,Icon,Menu} from './ui'
+import {useSceneMotion} from './motion'
+import {clearWalletAssets,prepareWalletAssets,useWalletAssets} from './walletAssets'
 import './style.css'
 
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
 type Page='gallery'|'studio'|'new'
 const readPage=():Page=>location.pathname==='/studio'?'studio':location.pathname==='/new'?'new':'gallery'
-function changePage(update:()=>void){
-  if(document.startViewTransition&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
-    document.startViewTransition(()=>flushSync(update))
-  }else update()
-}
 type Theme='light'|'dark'|'system'
 type DialogRequest={title:string;action:string;name?:string;resolve:(value:string|null)=>void}
 
@@ -110,7 +106,8 @@ function App(){
     setTheme(value)
     try{localStorage.setItem('wallet-grid-theme',value)}catch{}
   }}/>
-  const [page,setPage]=useState(readPage)
+  const {frame,scene,move}=useSceneMotion(readPage,{duration:190,distance:8})
+  const page=scene.active
   const [auth,setAuth]=useState<boolean|null>(null)
   const [password,setPassword]=useState('')
   const [settings,setSettings]=useState<Settings>(defaults)
@@ -123,13 +120,10 @@ function App(){
   const [base,setBase]=useState<File|null>(null),[mask,setMask]=useState<File|null>(null)
   const [walletOverride,setWalletOverride]=useState<WalletType|null>(null)
   const [manageWallets,setManageWallets]=useState(false)
-  const [assets,setAssets]=useState<Assets|null>(null)
-  const [imageError,setImageError]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState('')
+  const [message,setMessage]=useState(''),[error,setError]=useState('')
   const [busy,setBusy]=useState(false),[selected,setSelected]=useState(0)
   const [exporting,setExporting]=useState(false)
-  const [longest,setLongest]=useState(900)
   const preview=useRef<HTMLCanvasElement>(null), stage=useRef<HTMLDivElement>(null)
-  const main=useRef<HTMLElement>(null)
   const [baseObject,setBaseObject]=useState(''),[maskObject,setMaskObject]=useState('')
   useEffect(()=>{if(!base){setBaseObject('');return}const url=URL.createObjectURL(base);setBaseObject(url);return ()=>URL.revokeObjectURL(url)},[base])
   useEffect(()=>{if(!mask){setMaskObject('');return}const url=URL.createObjectURL(mask);setMaskObject(url);return ()=>URL.revokeObjectURL(url)},[mask])
@@ -137,6 +131,8 @@ function App(){
   const maskKey=walletOverride?walletOverride.mask:current?.mask??null
   const walletId=walletOverride?walletOverride.id:current?.wallet_id
   const baseSrc=baseObject||imageUrl(baseKey,baseDefault), maskSrc=maskObject||imageUrl(maskKey,maskDefault)
+  const {assets,error:assetError}=useWalletAssets(baseSrc,maskSrc,!!auth)
+  const imageError=assetError?errorText(assetError):''
   const signature=JSON.stringify([settings,name])
   const dirty=signature!==(saved||JSON.stringify([defaults,'Untitled artwork']))||!!base||!!mask||!!walletOverride
   const grid=layout(settings)
@@ -147,38 +143,37 @@ function App(){
 
   useEffect(()=>{
     api('/session').then(()=>setAuth(true)).catch(e=>{setAuth(false);if(e.message!=='Sign in required.')setError(errorText(e))})
-    const expired=()=>{setAuth(false);setError('Your session expired. Sign in again to continue editing.')}
+    const expired=()=>{clearWalletAssets();setAuth(false);setError('Your session expired. Sign in again to continue editing.')}
     addEventListener('wallet-session-expired',expired)
     return ()=>removeEventListener('wallet-session-expired',expired)
   },[])
-  useEffect(()=>{
-    if(!auth)return
-    let live=true
-    setAssets(null);setImageError('')
-    loadAssets(baseSrc,maskSrc).then(a=>{if(live)setAssets(a)}).catch(e=>{if(live)setImageError(errorText(e))})
-    return ()=>{live=false}
-  },[auth,baseSrc,maskSrc])
-  useEffect(()=>{
-    if(!auth||page!=='studio'||!stage.current)return
-    const el=stage.current
-    const observer=new ResizeObserver(()=>{
+  useLayoutEffect(()=>{
+    const el=stage.current, artwork=preview.current
+    if(page!=='studio'||!el||!artwork||!assets)return
+    let drawnSize=0
+    const paint=()=>{
       const style=getComputedStyle(el)
       const w=Math.min(el.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),900)
       const h=Math.max(235,Math.min(innerHeight-220,740))
       const scale=Math.min(w/settings.width,h/settings.height)
-      setLongest(Math.max(1,Math.round(scale*Math.max(settings.width,settings.height))))
-    })
-    observer.observe(el)
-    return ()=>observer.disconnect()
-  },[auth,page,settings.width,settings.height])
-  useEffect(()=>{
-    if(preview.current&&assets&&page==='studio'){
-      const frame=requestAnimationFrame(()=>{
-        if(preview.current)drawArtwork(preview.current,settings,assets,Math.round(longest*Math.min(devicePixelRatio,2)),selected,true)
-      })
-      return ()=>cancelAnimationFrame(frame)
+      if(scale<=0)return
+      const longest=Math.max(1,Math.round(scale*Math.max(settings.width,settings.height)))
+      const pixels=Math.round(longest*Math.min(devicePixelRatio,2))
+      if(drawnSize===pixels)return
+      drawnSize=pixels
+      artwork.style.width=scale*settings.width+'px'
+      artwork.style.height=scale*settings.height+'px'
+      drawArtwork(artwork,settings,assets,pixels,selected,true)
     }
-  },[assets,settings,page,longest,selected])
+    paint()
+    const observer=new ResizeObserver(paint)
+    observer.observe(el)
+    window.addEventListener('resize',paint)
+    return ()=>{
+      observer.disconnect()
+      window.removeEventListener('resize',paint)
+    }
+  },[assets,settings,page,selected])
   useEffect(()=>{
     if(!dirty)return
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''}
@@ -186,33 +181,32 @@ function App(){
     return ()=>removeEventListener('beforeunload',warn)
   },[dirty])
   useEffect(()=>{
-    if(page==='gallery'&&auth){
+    if(auth){
       let live=true
-      setGalleryState('loading')
       api<Project[]>('/projects').then(items=>{if(live){setProjects(items);setGalleryState('ready')}})
-        .catch(e=>{if(live){setError(errorText(e));setGalleryState('error')}})
+        .catch(e=>{if(live){if(page==='gallery')setError(errorText(e));setGalleryState('error')}})
       return ()=>{live=false}
     }
   },[auth,page,galleryRetry])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     window.scrollTo(0,0)
-    main.current?.querySelector('h1')?.focus({preventScroll:true})
-  },[page])
+    frame.current?.querySelector<HTMLElement>('[data-scene="active"] h1')?.focus({preventScroll:true})
+  },[page,auth])
   useEffect(()=>{
     if(!message)return
     const timer=window.setTimeout(()=>setMessage(''),3500)
     return ()=>window.clearTimeout(timer)
   },[message])
   useEffect(()=>{
-    const route=()=>changePage(()=>{setPage(readPage());setError('');setMessage('')})
+    const route=()=>{move(readPage(),-1,true);setError('');setMessage('')}
     addEventListener('popstate',route)
     return ()=>removeEventListener('popstate',route)
   },[])
 
   function navigate(view:Page,replace=false){
     if(location.pathname!=='/'+view)history[replace?'replaceState':'pushState']({},'','/'+view)
-    if(view===page){setError('');setMessage('');return}
-    changePage(()=>{setPage(view);setError('');setMessage('')})
+    move(view,view==='gallery'?-1:1,true)
+    setError('');setMessage('')
   }
   function ask(title:string,action:string,name?:string){
     return new Promise<string|null>(resolve=>setDialog({title,action,name,resolve}))
@@ -220,7 +214,11 @@ function App(){
   const mayReplace=async()=>!dirty||!!(await ask('Discard unsaved changes to this artwork?','Discard'))
   async function open(project:Project){
     if(!(await mayReplace()))return
-    loadProject(project)
+    await run(async()=>{
+      // An unavailable asset should still allow its project to open for repair.
+      await prepareWalletAssets(imageUrl(project.base,baseDefault),imageUrl(project.mask,maskDefault)).catch(()=>{})
+      loadProject(project)
+    })
   }
   function loadProject(project:Project){
     const {settings:s,name:title}=project
@@ -325,7 +323,7 @@ function App(){
       </nav>
       <div className="header-actions">
         {switcher}
-        <Button className="ghost icon-button signout" icon="logout" title="Sign out" aria-label="Sign out" disabled={busy} onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setWalletOverride(null);setSelected(0);setProjects([]);setManageWallets(false);navigate('gallery',true)})}}/>
+        <Button className="ghost icon-button signout" icon="logout" title="Sign out" aria-label="Sign out" disabled={busy} onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');clearWalletAssets();setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setWalletOverride(null);setSelected(0);setProjects([]);setGalleryState('loading');setManageWallets(false);navigate('gallery',true)})}}/>
         {page==='studio'&&<>
           <Menu label={exporting?'Exporting…':'Export'} icon="download" pending={exporting} className="export-menu">
             <div className="export-group" role="group" aria-label="Artwork PNG">
@@ -346,10 +344,13 @@ function App(){
     </div></header>
     {dialog&&<ProjectDialog request={dialog} onClose={()=>setDialog(null)}/>}
     {manageWallets&&<WalletDialog add={false} onClose={()=>setManageWallets(false)} onSelect={selectWallet}/>}
-    <main ref={main} className={'workspace workspace-'+page} inert={busy||undefined}>
-      {error&&<div role="alert" className="notice error">{error}</div>}
+    <main inert={busy||undefined}>
       <div className="feedback" role="status">{message&&<div className="toast"><Icon name="check"/>{message}</div>}</div>
-      {page==='gallery'?<>
+      <div ref={frame} className="route-frame scene-frame">
+      {([page,...(scene.outgoing?[scene.outgoing]:[])]).map(view=><div key={view} className={'workspace workspace-'+view}
+        data-scene={view===page?'active':'outgoing'} inert={view!==page||undefined}>
+      {view===page&&error&&<div role="alert" className="notice error">{error}</div>}
+      {view==='gallery'?<>
         <div className="title-row"><div><h1 tabIndex={-1}>Gallery</h1><p className="subtitle">Your artwork collection</p></div><Button className="primary" icon="plus" onClick={()=>void newProject()}>New project</Button></div>
         {galleryState==='loading'&&!projects.length&&<div className="gallery" role="status"><span className="sr-only">Loading projects</span>{[0,1,2].map(i=><div className="skeleton-card" key={i}/>)}</div>}
         {galleryState==='error'&&<button onClick={()=>{setError('');setGalleryRetry(n=>n+1)}}>Retry loading projects</button>}
@@ -362,7 +363,7 @@ function App(){
               {(['rename','duplicate','delete'] as const).map(action=><button key={action} className={action==='delete'?'danger-text':undefined} onClick={()=>void projectAction(p,action)}>{titleCase(action)}</button>)}
             </Menu>
           </div></article>)}</div>
-      </>:page==='new'?<ProjectWizard onCancel={()=>navigate('gallery')} onCreated={loadProject}/>:<>
+      </>:view==='new'?<ProjectWizard onCancel={()=>navigate('gallery')} onCreated={loadProject}/>:<>
         <div className="title-row"><h1 tabIndex={-1}>Studio</h1>
           <Button icon="plus" onClick={()=>void newProject()}>New project</Button></div>
         <div className="studio">
@@ -371,7 +372,6 @@ function App(){
               <span className={'save-state'+(dirty?' is-dirty':'')}>{current&&!dirty&&<Icon name="check"/>}{dirty?'Unsaved changes':current?'Saved project':'New artwork'}</span></div>
             <div className="stage" ref={stage}>
               {assets?<canvas aria-label="Artwork preview. Select wallets using the color reference." ref={preview}
-                style={{width:longest*settings.width/Math.max(settings.width,settings.height),height:longest*settings.height/Math.max(settings.width,settings.height)}}
                 onClick={e=>{
                   const r=e.currentTarget.getBoundingClientRect()
                   const x=(e.clientX-r.left)/r.width*settings.width,y=(e.clientY-r.top)/r.height*settings.height
@@ -419,6 +419,8 @@ function App(){
           </aside>
         </div>
       </>}
+      </div>)}
+      </div>
     </main>
   </>
 }
