@@ -18,7 +18,7 @@ const decode=async (url:string)=>{
   return img
 }
 export type Assets=Awaited<ReturnType<typeof loadAssets>>
-export async function loadAssets(base:string,mask:string) {
+export async function loadAssets(base:string,mask:string,requirePaintableLeather=false) {
   const [baseImage,maskImage]=await Promise.all([decode(base),decode(mask)])
   const original=pixels(baseImage), protectedPixels=pixels(maskImage)
   let x0=original.width,y0=original.height,x1=-1,y1=-1,open=false
@@ -28,7 +28,7 @@ export async function loadAssets(base:string,mask:string) {
     const p=(y*original.width+x)*4
     if(original.data[p+3]<8) continue
     x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)
-    if(protectedPixels.data[p+3]<240) open=true
+    if(protectedPixels.data[p+3]<240&&(!requirePaintableLeather||original.data[p+3]>=240)) open=true
   }
   if(x1<0) throw Error('The Base image is fully transparent.')
   if(!open) throw Error('The Top mask needs transparency over the paintable leather.')

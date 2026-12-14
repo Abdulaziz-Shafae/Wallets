@@ -1,13 +1,16 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {defaults,hexPattern,layout,limits,maxFileBytes,maxImageEdge,maxImagePixels,measure,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop} from './model'
+import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
 import {canvas,colorChart,download,drawArtwork,loadAssets,png,type Assets} from './render'
+import {api} from './api'
+import {NumberField} from './controls'
+import {baseDefault,checkUpload,errorText,imageUrl,maskDefault,WalletDialog} from './wallets'
+import {ProjectWizard} from './wizard'
 import './style.css'
 
-const baseDefault='/wallet-base.png', maskDefault='/wallet-mask.png'
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
-const imageUrl=(key:string|null,fallback:string)=>key?'/api/images/'+key:fallback
-const errorText=(error:unknown)=>error instanceof Error?error.message:'Something went wrong.'
+type Page='gallery'|'studio'|'new'
+const readPage=():Page=>location.pathname==='/studio'?'studio':location.pathname==='/new'?'new':'gallery'
 type Theme='light'|'dark'|'system'
 type DialogRequest={title:string;action:string;name?:string;resolve:(value:string|null)=>void}
 
@@ -39,25 +42,6 @@ function ProjectDialog({request,onClose}:{request:DialogRequest;onClose:()=>void
       </div>
     </form>
   </dialog>
-}
-async function api<T>(path:string,method='GET',body?:unknown):Promise<T>{
-  const form=body instanceof FormData
-  const res=await fetch('/api'+path,{method,body:body==null?undefined:form?body:JSON.stringify(body),
-    headers:body!=null&&!form?{'Content-Type':'application/json'}:undefined})
-  if(!res.ok){
-    if(res.status===401&&path!=='/login'&&path!=='/session') window.dispatchEvent(new Event('wallet-session-expired'))
-    const result=await res.json().catch(()=>null) as {error?:string}|null
-    throw Error(result?.error??'The server is unavailable. Try again.')
-  }
-  return res.json()
-}
-
-function NumberField({label,value,min,max,step=.1,onChange}:{label:string;value:number;min:number;max:number;step?:number;onChange:(value:number)=>void}){
-  const [draft,setDraft]=useState(String(value))
-  useEffect(()=>setDraft(String(value)),[value])
-  return <label className="field"><span>{label}</span><input type="number" min={min} max={max} step={step} value={draft}
-    onChange={e=>{const text=e.target.value;setDraft(text);const n=Number(text);if(text&&n>=min&&n<=max)onChange(n)}}
-    onBlur={()=>{if(draft.trim()&&Number.isFinite(Number(draft)))onChange(Number(draft));setDraft(String(Math.max(min,Math.min(max,draft.trim()?Number(draft)||0:value))))}}/></label>
 }
 function HexField({color,onChange}:{color:string;onChange:(color:string)=>void}){
   const [draft,setDraft]=useState(color)
@@ -111,7 +95,7 @@ function App(){
     setTheme(value)
     try{localStorage.setItem('wallet-grid-theme',value)}catch{}
   }}/>
-  const [page,setPage]=useState(location.pathname==='/gallery'?'gallery':'studio')
+  const [page,setPage]=useState(readPage)
   const [auth,setAuth]=useState<boolean|null>(null)
   const [password,setPassword]=useState('')
   const [settings,setSettings]=useState<Settings>(defaults)
@@ -120,7 +104,8 @@ function App(){
   const [projects,setProjects]=useState<Project[]>([])
   const [saved,setSaved]=useState('')
   const [base,setBase]=useState<File|null>(null),[mask,setMask]=useState<File|null>(null)
-  const [defaultImages,setDefaultImages]=useState(false)
+  const [walletOverride,setWalletOverride]=useState<WalletType|null>(null)
+  const [manageWallets,setManageWallets]=useState(false)
   const [assets,setAssets]=useState<Assets|null>(null)
   const [imageError,setImageError]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState('')
   const [busy,setBusy]=useState(false),[selected,setSelected]=useState(0)
@@ -130,10 +115,12 @@ function App(){
   const [baseObject,setBaseObject]=useState(''),[maskObject,setMaskObject]=useState('')
   useEffect(()=>{if(!base){setBaseObject('');return}const url=URL.createObjectURL(base);setBaseObject(url);return ()=>URL.revokeObjectURL(url)},[base])
   useEffect(()=>{if(!mask){setMaskObject('');return}const url=URL.createObjectURL(mask);setMaskObject(url);return ()=>URL.revokeObjectURL(url)},[mask])
-  const baseKey=defaultImages?null:current?.base??null,maskKey=defaultImages?null:current?.mask??null
+  const baseKey=walletOverride?walletOverride.base:current?.base??null
+  const maskKey=walletOverride?walletOverride.mask:current?.mask??null
+  const walletId=walletOverride?walletOverride.id:current?.wallet_id
   const baseSrc=baseObject||imageUrl(baseKey,baseDefault), maskSrc=maskObject||imageUrl(maskKey,maskDefault)
   const signature=JSON.stringify([settings,name])
-  const dirty=signature!==(saved||JSON.stringify([defaults,'Untitled artwork']))||!!base||!!mask||defaultImages
+  const dirty=signature!==(saved||JSON.stringify([defaults,'Untitled artwork']))||!!base||!!mask||!!walletOverride
   const grid=layout(settings)
   const wallet=grid.wallets[selected-1]
   const tooWide=grid.width>settings.width,tooTall=grid.height>settings.height
@@ -186,24 +173,34 @@ function App(){
     }
   },[auth,page])
   useEffect(()=>{
-    const route=()=>setPage(location.pathname==='/gallery'?'gallery':'studio')
+    const route=()=>setPage(readPage())
     addEventListener('popstate',route)
     return ()=>removeEventListener('popstate',route)
   },[])
 
-  function navigate(view:string){
-    if(view!==page)history.pushState({},'',view==='gallery'?'/gallery':'/')
+  function navigate(view:Page,replace=false){
+    if(location.pathname!=='/'+view)history[replace?'replaceState':'pushState']({},'','/'+view)
     setPage(view);setError('');setMessage('');setExportMenu(false)
   }
   function ask(title:string,action:string,name?:string){
     return new Promise<string|null>(resolve=>setDialog({title,action,name,resolve}))
   }
   const mayReplace=async()=>!dirty||!!(await ask('Discard unsaved changes to this artwork?','Discard'))
-  async function open(project:Project|null){
+  async function open(project:Project){
     if(!(await mayReplace()))return
-    const s=project?.settings??defaults, title=project?.name??'Untitled artwork'
+    loadProject(project)
+  }
+  function loadProject(project:Project){
+    const {settings:s,name:title}=project
     setSettings(s);setName(title);setCurrent(project);setSaved(JSON.stringify([s,title]))
-    setBase(null);setMask(null);setDefaultImages(false);setSelected(0);navigate('studio')
+    setBase(null);setMask(null);setWalletOverride(null);setSelected(0);navigate('studio')
+  }
+  async function newProject(){
+    if(await mayReplace())navigate('new')
+  }
+  function selectWallet(wallet:WalletType){
+    setBase(null);setMask(null);setWalletOverride(wallet)
+    set({walletWidth:wallet.width,walletHeight:wallet.height})
   }
   async function run(fn:()=>Promise<void>){
     setBusy(true);setError('');setMessage('')
@@ -217,14 +214,17 @@ function App(){
       const form=new FormData()
       form.set('name',name.trim());form.set('settings',JSON.stringify(settings))
       form.set('thumbnail',await png(image),'thumbnail.png')
-      for(const [key,file,existing] of [['base',base,baseKey],['mask',mask,maskKey]] as const){
-        if(file)form.set(key,file)
-        else if(existing)form.set(key,existing)
+      if(!base&&!mask&&walletId&&walletId!==originalWallet.id)form.set('walletId',walletId)
+      else{
+        for(const [key,file,existing] of [['base',base,baseKey],['mask',mask,maskKey]] as const){
+          if(file)form.set(key,file)
+          else if(existing)form.set(key,existing)
+        }
       }
       const existing=!asNew&&current
       const p=await api<Project>(existing?'/projects/'+existing.id:'/projects',existing?'PUT':'POST',form)
       setCurrent(p);setName(p.name);setSaved(JSON.stringify([p.settings,p.name]))
-      setBase(null);setMask(null);setDefaultImages(false);setMessage('Project saved.')
+      setBase(null);setMask(null);setWalletOverride(null);setMessage('Project saved.')
     })
   }
   async function projectAction(project:Project,action:'rename'|'duplicate'|'delete'){
@@ -252,14 +252,7 @@ function App(){
     if(!file)return
     setError('')
     void (async()=>{
-      if(!['image/png','image/webp','image/jpeg'].includes(file.type)||file.size>maxFileBytes)
-        throw Error('Choose a PNG, WebP, or JPEG up to 10 MB.')
-      if(type==='mask'&&file.type==='image/jpeg')throw Error('Use a transparent PNG or WebP for the Top mask.')
-      const image=await createImageBitmap(file)
-      const width=image.width,height=image.height
-      image.close()
-      if(width<16||height<16||width>maxImageEdge||height>maxImageEdge||width*height>maxImagePixels)
-        throw Error('Images must be 16–6000 pixels per side and at most 16 megapixels.')
+      await checkUpload(file,type)
       if(type==='base')setBase(file)
       else setMask(file)
     })().catch(e=>setError(errorText(e)))
@@ -277,19 +270,19 @@ function App(){
 
   if(auth===null)return <div className="login"><strong>Wallet Grid</strong><p>Checking session…</p></div>
   if(!auth)return <><header className="login-header">{switcher}</header><main className="login"><div className="login-art" aria-hidden="true"><img src={baseDefault}/></div><h1>Wallet Grid</h1>
-    <form onSubmit={e=>{e.preventDefault();void run(async()=>{await api('/login','POST',{password});setAuth(true);setPassword('')})}}>
+    <form onSubmit={e=>{e.preventDefault();void run(async()=>{await api('/login','POST',{password});setAuth(true);setPassword('');navigate('gallery',true)})}}>
       <label className="field">Owner password<input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/></label>
       <button className="primary" disabled={busy}>Sign in</button>
     </form>{error&&<p role="alert" className="error">{error}</p>}</main></>
 
   return <>
     <header className="header"><div className="header-inner">
-      <a className="brand" href="/" onClick={e=>{e.preventDefault();navigate('studio')}}><span className="brand-icon" aria-hidden="true"><i/><i/><i/><i/></span>Wallet Grid</a>
-      <nav aria-label="Main"><a href="/" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}>Studio</a>
+      <a className="brand" href="/gallery" onClick={e=>{e.preventDefault();navigate('gallery')}}><span className="brand-icon" aria-hidden="true"><i/><i/><i/><i/></span>Wallet Grid</a>
+      <nav aria-label="Main"><a href="/studio" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}>Studio</a>
       <a href="/gallery" aria-current={page==='gallery'?'page':undefined} onClick={e=>{e.preventDefault();navigate('gallery')}}>Gallery</a></nav>
       <div className="header-actions">
         {switcher}
-        <button className="ghost signout" onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setDefaultImages(false);setSelected(0);setProjects([])})}}>Sign out</button>
+        <button className="ghost signout" onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setWalletOverride(null);setSelected(0);setProjects([]);setManageWallets(false);navigate('gallery',true)})}}>Sign out</button>
         {page==='studio'&&<>
           <div className="export"><button aria-expanded={exportMenu} onClick={()=>setExportMenu(!exportMenu)} disabled={exporting}>{exporting?'Exporting…':'Export PNG'} <span aria-hidden="true">↓</span></button>
           {exportMenu&&<div className="export-options">
@@ -302,11 +295,12 @@ function App(){
       </div>
     </div></header>
     {dialog&&<ProjectDialog request={dialog} onClose={()=>setDialog(null)}/>}
+    {manageWallets&&<WalletDialog add={false} onClose={()=>setManageWallets(false)} onSelect={selectWallet}/>}
     <main className="workspace" inert={busy||undefined}>
       {error&&<div role="alert" className="notice error">{error}</div>}
       {message&&<div role="status" className="notice">{message}</div>}
       {page==='gallery'?<>
-        <div className="title-row"><h1>Gallery</h1><button className="primary" onClick={()=>open(null)}>New project</button></div>
+        <div className="title-row"><h1>Gallery</h1><button className="primary" onClick={()=>void newProject()}>New Project</button></div>
         {projects.length===0&&<p className="muted">Saved projects will appear here.</p>}
         <div className="gallery">{projects.map(p=><article key={p.id}>
           <button className="thumbnail" aria-label={'Open '+p.name} onClick={()=>open(p)}><img alt="" src={imageUrl(p.thumbnail,'')} loading="lazy"/></button>
@@ -314,9 +308,9 @@ function App(){
             <p>{new Date(p.updated).toLocaleDateString()} · {p.settings.rows*p.settings.columns} wallets</p>
             <div className="actions">{(['rename','duplicate','delete'] as const).map(action=><button key={action} onClick={()=>void projectAction(p,action)}>{titleCase(action)}</button>)}</div>
           </div></article>)}</div>
-      </>:<>
+      </>:page==='new'?<ProjectWizard onCancel={()=>navigate('gallery')} onCreated={loadProject}/>:<>
         <div className="title-row"><div><h1>Studio</h1><p className="subtitle">Plan and color your wallet artwork.</p></div>
-          <button onClick={()=>open(null)}>+ New project</button></div>
+          <button onClick={()=>void newProject()}>+ New Project</button></div>
         <div className="studio">
           <div className="artwork">
             <div className="artwork-head"><label className="project-title"><span className="sr-only">Project name</span><input maxLength={100} value={name} onChange={e=>setName(e.target.value)}/></label>
@@ -360,7 +354,10 @@ function App(){
               {([['Base image',baseSrc,'base'],['Top mask',maskSrc,'mask']] as const).map(([label,src,type])=><label className="field" key={type}>{label}<img src={src} alt={label}/>
                 <input aria-label={'Upload '+label} type="file" accept={type==='base'?'image/png,image/webp,image/jpeg':'image/png,image/webp'} onChange={e=>{pick(e.currentTarget.files?.[0],type);e.currentTarget.value=''}}/>
               </label>)}
-            </div>{imageError&&<p className="error" role="alert">{imageError}</p>}<button onClick={()=>{setBase(null);setMask(null);setDefaultImages(!!current?.base||!!current?.mask)}}>Restore defaults</button></details></section>
+            </div>{imageError&&<p className="error" role="alert">{imageError}</p>}<div className="actions">
+              <button onClick={()=>{setBase(null);setMask(null);setWalletOverride(current?.base||current?.mask?originalWallet:null)}}>Restore defaults</button>
+              <button onClick={()=>setManageWallets(true)}>Manage wallets</button>
+            </div></details></section>
             <section className="settings-bottom"><label className="check"><input type="checkbox" checked={settings.numbers} onChange={e=>set({numbers:e.target.checked})}/>Show wallet numbers</label>
               {current&&<button disabled={!assets||busy} onClick={()=>void storeProject(true)}>Save as new</button>}
             </section>

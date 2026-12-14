@@ -61,7 +61,15 @@ export function validSettings(s:unknown):s is Settings {
 }
 export type Project = {
   id:string; name:string; created:string; updated:string; settings:Settings;
-  base:string|null; mask:string|null; thumbnail:string
+  base:string|null; mask:string|null; thumbnail:string; wallet_id?:string|null
+}
+export type WalletType = {
+  id:string; name:string; base:string|null; mask:string|null; width:number; height:number;
+  created:string|null; updated:string|null; used:boolean
+}
+export const originalWallet:WalletType={
+  id:'original',name:'Original wallet',base:null,mask:null,width:defaults.walletWidth,height:defaults.walletHeight,
+  created:null,updated:null,used:false,
 }
 export const maxFileBytes=10*1024*1024
 export const maxImageEdge=6000
