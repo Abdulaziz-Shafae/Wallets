@@ -1,9 +1,9 @@
-import {useLayoutEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState,type RefObject} from 'react'
 
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export function useSceneMotion<T extends string|number>(
-  initial:T|(()=>T), {duration,distance,resize=false}:{duration:number;distance:number;resize?:boolean},
+  initial:T|(()=>T), {duration,distance,title}:{duration:number;distance:number;title?:RefObject<HTMLHeadingElement|null>},
 ){
   type Scene={active:T;outgoing:T|null;direction:number;scroll:number}
   const [scene,setScene]=useState<Scene>(()=>({
@@ -18,7 +18,7 @@ export function useSceneMotion<T extends string|number>(
     const animate=!reducedMotion()&&previous.outgoing===null&&!!frame.current?.animate
     const update={
       active:next,outgoing:animate?previous.active:null,direction,
-      scroll:resize?0:window.scrollY,
+      scroll:title?0:window.scrollY,
     }
     current.current=update
     setScene(update)
@@ -43,7 +43,12 @@ export function useSceneMotion<T extends string|number>(
     const translate=(x:number,y=0)=>`translate3d(${x}px,${y}px,0)`
     const options:KeyframeAnimationOptions={duration,fill:'both'}
     const drift={...options,easing:'cubic-bezier(.22,.65,.30,1)'}
-    const animations=[
+    const animations=title?[incoming,title.current].flatMap(element=>element?[
+      element.animate([
+        {transform:translate(offset),opacity:.86},
+        {transform:translate(0),opacity:1},
+      ],drift),
+    ]:[]):[
       outgoing.animate([
         {transform:translate(0,-scene.scroll)},
         {transform:translate(-offset,-scene.scroll)},
@@ -60,7 +65,7 @@ export function useSceneMotion<T extends string|number>(
         {opacity:0,easing:'steps(1,end)'},{opacity:.24,offset:.48},{opacity:.9,offset:.82},{opacity:1},
       ],options),
     ]
-    if(resize){
+    if(title){
       const from=outgoing.offsetHeight,to=incoming.offsetHeight
       if(from!==to)animations.push(host.animate([{height:from+'px'},{height:to+'px'}],{
         ...options,easing:'cubic-bezier(.35,0,.25,1)',
@@ -75,7 +80,7 @@ export function useSceneMotion<T extends string|number>(
       media.removeEventListener('change',onMotionPreference)
       animations.forEach(animation=>animation.cancel())
     }
-  },[scene,distance,duration,resize])
+  },[scene,distance,duration,title])
 
   return {frame,scene,move}
 }
