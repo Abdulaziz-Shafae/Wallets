@@ -13,6 +13,7 @@ import {clearWalletAssets,prepareWalletAssets,useWalletAssets} from './walletAss
 import './style.css'
 
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
+const brandMark=<img className="brand-icon" src="/favicon.svg?v=2" width={27} height={27} alt=""/>
 type Page='gallery'|'studio'|'new'
 const readPage=():Page=>location.pathname==='/studio'?'studio':location.pathname==='/new'?'new':'gallery'
 type Theme='light'|'dark'|'system'
@@ -305,7 +306,7 @@ function App(){
   const field=(key:Measure,label:string)=><NumberField label={label} min={limits[key][0]} max={limits[key][1]} step={key==='columns'||key==='rows'?1:.1} value={settings[key]} onChange={n=>update(key,n)}/>
 
   if(auth===null)return <div className="session-state" role="status"><span className="spinner"/>Checking session…</div>
-  if(!auth)return <div className="login-shell"><header className="login-header"><span className="brand"><Icon name="grid"/>Wallet Grid</span>{switcher}</header><main className="login">
+  if(!auth)return <div className="login-shell"><header className="login-header"><span className="brand">{brandMark}Wallet Grid</span>{switcher}</header><main className="login">
     <div className="login-art" aria-hidden="true"><div><img alt="" src={baseDefault}/></div></div>
     <div className="login-body"><h1>Sign in to your studio</h1>
     <form onSubmit={e=>{e.preventDefault();void run(async()=>{await api('/login','POST',{password});setAuth(true);setPassword('');navigate('gallery',true)})}}>
@@ -315,7 +316,7 @@ function App(){
 
   return <>
     <header className="header"><div className="header-inner">
-      <a className="brand" href="/gallery" onClick={e=>{e.preventDefault();navigate('gallery')}}><span className="brand-icon" aria-hidden="true"><i/><i/><i/><i/></span>Wallet Grid</a>
+      <a className="brand" href="/gallery" onClick={e=>{e.preventDefault();navigate('gallery')}}>{brandMark}Wallet Grid</a>
       <nav aria-label="Main">
         <a href="/gallery" aria-current={page==='gallery'?'page':undefined} onClick={e=>{e.preventDefault();navigate('gallery')}}><Icon name="grid"/>Gallery</a>
         <a href="/studio" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}><Icon name="studio"/>Studio</a>
