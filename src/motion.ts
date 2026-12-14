@@ -52,11 +52,12 @@ export function useSceneMotion<T extends string|number>(
         {transform:translate(offset)},
         {transform:translate(0)},
       ],drift),
+      // Transfer the fade at the same instant so two questions never stack visually.
       outgoing.animate([
-        {opacity:1},{opacity:.86,offset:.16},{opacity:.18,offset:.43},{opacity:0,offset:.55},{opacity:0},
+        {opacity:1},{opacity:.86,offset:.16},{opacity:.24,offset:.47,easing:'steps(1,end)'},{opacity:0,offset:.48},{opacity:0},
       ],options),
       incoming.animate([
-        {opacity:0},{opacity:0,offset:.33},{opacity:.22,offset:.48},{opacity:.9,offset:.82},{opacity:1},
+        {opacity:0,easing:'steps(1,end)'},{opacity:.24,offset:.48},{opacity:.9,offset:.82},{opacity:1},
       ],options),
     ]
     if(resize){
