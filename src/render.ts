@@ -61,21 +61,26 @@ function walletTiles(assets:Assets,width:number,height:number) {
   assets.cache.set(key,data)
   return data
 }
-export function drawArtwork(el:HTMLCanvasElement,s:Settings,assets:Assets,longest:number,selected=0,decorations=false) {
+export function artworkFrame(s:Settings,assets:Assets,longest:number){
   const scale=longest/Math.max(s.width,s.height)
-  el.width=Math.max(1,Math.round(s.width*scale))
-  el.height=Math.max(1,Math.round(s.height*scale))
-  const ctx=context(el)
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,el.width,el.height)
   const ratio=assets.rect[2]/assets.rect[3]
   const w=Math.min(s.walletWidth,s.walletHeight*ratio), h=w/ratio
   const dx=(s.walletWidth-w)/2,dy=(s.walletHeight-h)/2
   const tileW=Math.max(1,Math.min(assets.rect[2],Math.ceil(w*scale)))
   const tileH=Math.max(1,Math.min(assets.rect[3],Math.ceil(h*scale)))
-  const data=walletTiles(assets,tileW,tileH)
-  const {tiles}=data
   const grid=layout(s).wallets
   const visible=grid.filter(p=>p.x+s.walletWidth>0&&p.y+s.walletHeight>0&&p.x<s.width&&p.y<s.height)
+  return {scale,w,h,dx,dy,tileW,tileH,visible,
+    width:Math.max(1,Math.round(s.width*scale)),height:Math.max(1,Math.round(s.height*scale))}
+}
+export function drawArtwork(el:HTMLCanvasElement,s:Settings,assets:Assets,longest:number,selected=0,decorations=false) {
+  const {scale,w,h,dx,dy,tileW,tileH,visible,width,height}=artworkFrame(s,assets,longest)
+  el.width=width
+  el.height=height
+  const ctx=context(el)
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,el.width,el.height)
+  const data=walletTiles(assets,tileW,tileH)
+  const {tiles}=data
   const memoryLimit=Math.max(1,Math.floor(36_000_000/(tileW*tileH)))
   for(const p of visible) {
     let tile=tiles.get(p.color)

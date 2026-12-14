@@ -8,7 +8,7 @@ import {errorText,WalletDetails,WalletDialog,walletImages} from './wallets'
 
 const titles=['What is your canvas size?','Which wallet will you use?','How many wallets?','How much space between wallets?','Name your artwork.']
 const format=new Intl.NumberFormat('en',{maximumFractionDigits:6})
-function Preview({settings,assets}:{settings:Settings;assets?:Assets}){
+function Preview({settings,assets,label='Artwork preview'}:{settings:Settings;assets?:Assets;label?:string}){
   const ref=useRef<HTMLCanvasElement>(null)
   const {width,height}=settings
   useEffect(()=>{
@@ -16,13 +16,13 @@ function Preview({settings,assets}:{settings:Settings;assets?:Assets}){
   },[settings,assets])
   return <div className="wizard-preview">
     <div className="preview-paper" style={{'--paper-ratio':width/height} as CSSProperties}>
-      {assets&&<canvas ref={ref} aria-label="Artwork preview"/>}
+      {assets&&<canvas ref={ref} aria-label={label}/>}
     </div>
   </div>
 }
-function Margins({settings}:{settings:Settings}){
+function Margins({settings,fix='Reduce spacing or go back to change the arrangement.'}:{settings:Settings;fix?:string}){
   const {x,y,fits}=gridMargins(settings)
-  if(!fits)return <p role="status" className="warning">This arrangement exceeds the canvas{ x<0&&y<0?' width and height':x<0?' width':' height'}. Reduce spacing or go back to change the arrangement.</p>
+  if(!fits)return <p role="status" className="warning">This arrangement exceeds the canvas{ x<0&&y<0?' width and height':x<0?' width':' height'}. {fix}</p>
   return <p className="muted wizard-margins">{format.format(x)} cm left and right · {format.format(y)} cm top and bottom</p>
 }
 
@@ -111,8 +111,17 @@ export function ProjectWizard({onCancel,onCreated}:{onCancel:()=>void;onCreated:
         </button>
       })}</div>}
       {!possible&&<p className="warning" role="alert">This wallet is larger than the canvas. Go back to choose a smaller wallet or increase the canvas size.</p>}
-      <div className="two wizard-counts">{field('columns','Columns')}{field('rows','Rows')}</div>
-      {!manualPossible&&possible&&<p className="warning" role="alert">This many wallets cannot fit even with zero spacing. Reduce the rows or columns.</p>}
+      <div className="wizard-split current-arrangement">
+        <div>
+          <h2>Current arrangement</h2>
+          <div className="two">{field('columns','Columns')}{field('rows','Rows')}</div>
+          <p className="muted wizard-margins" aria-live="polite">{settings.columns*settings.rows} wallets</p>
+          {possible&&(manualPossible
+            ?<Margins settings={settings} fix="Adjust the spacing in the next step."/>
+            :<p className="warning" role="alert">This many wallets cannot fit even with zero spacing. Reduce the rows or columns.</p>)}
+        </div>
+        {possible&&<Preview settings={settings} assets={assets} label="Current arrangement preview"/>}
+      </div>
     </>}
     {step===3&&<div className="wizard-split"><div>
       <div className="spacing">{field('gapX','Horizontal spacing (cm)')}<button className="lock" aria-label="Lock spacing" aria-pressed={settings.locked} onClick={()=>setSettings(s=>({...s,locked:!s.locked,...(s.locked?{}:{gapY:s.gapX})}))}>{settings.locked?'Linked':'Unlinked'}</button>{field('gapY','Vertical spacing (cm)')}</div>

@@ -6,6 +6,7 @@ import {api} from './api'
 import {NumberField} from './controls'
 import {baseDefault,checkUpload,errorText,imageUrl,maskDefault,WalletDialog} from './wallets'
 import {ProjectWizard} from './wizard'
+import type {LayeredExportOption} from './layeredExport'
 import './style.css'
 
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
@@ -257,13 +258,19 @@ function App(){
       else setMask(file)
     })().catch(e=>setError(errorText(e)))
   }
-  async function exportImage(size:number){
-    if(!assets&&size)return
+  async function exportImage(option:number|LayeredExportOption){
+    if(!assets&&option)return
     setExportMenu(false);setExporting(true);setError('')
     try{
-      const image=size?canvas(1,1):colorChart(settings)
-      if(size&&assets)drawArtwork(image,settings,assets,size)
-      download(await png(image),(name.trim()||'wallet-grid')+(size?'':' - color reference')+'.png')
+      const filename=name.trim()||'wallet-grid'
+      if(typeof option==='object'&&assets){
+        const {layeredArtwork}=await import('./layeredExport')
+        download(await layeredArtwork(settings,assets,option),filename+' - layers '+option.size+'px.'+option.format)
+      }else if(typeof option==='number'){
+        const image=option?canvas(1,1):colorChart(settings)
+        if(option&&assets)drawArtwork(image,settings,assets,option)
+        download(await png(image),filename+(option?'':' - color reference')+'.png')
+      }
     }catch(e){setError(errorText(e))}finally{setExporting(false)}
   }
   const field=(key:Measure,label:string)=><NumberField label={label} min={limits[key][0]} max={limits[key][1]} step={key==='columns'||key==='rows'?1:.1} value={settings[key]} onChange={n=>update(key,n)}/>
@@ -284,11 +291,18 @@ function App(){
         {switcher}
         <button className="ghost signout" onClick={async()=>{if(await mayReplace())void run(async()=>{await api('/logout','POST');setAuth(false);setCurrent(null);setSettings(defaults);setName('Untitled artwork');setSaved('');setBase(null);setMask(null);setWalletOverride(null);setSelected(0);setProjects([]);setManageWallets(false);navigate('gallery',true)})}}>Sign out</button>
         {page==='studio'&&<>
-          <div className="export"><button aria-expanded={exportMenu} onClick={()=>setExportMenu(!exportMenu)} disabled={exporting}>{exporting?'Exporting…':'Export PNG'} <span aria-hidden="true">↓</span></button>
+          <div className="export"><button aria-expanded={exportMenu} onClick={()=>setExportMenu(!exportMenu)} disabled={exporting}>{exporting?'Exporting…':'Export'} <span aria-hidden="true">↓</span></button>
           {exportMenu&&<div className="export-options">
-            <button disabled={!assets} onClick={()=>void exportImage(1600)}>Standard · 1600 px</button>
-            <button disabled={!assets} onClick={()=>void exportImage(4000)}>High resolution · 4000 px</button>
-            <button onClick={()=>void exportImage(0)}>Color reference</button>
+            <div role="group" aria-label="Artwork PNG">
+              <button disabled={!assets} onClick={()=>void exportImage(1600)}>Standard · 1600 px</button>
+              <button disabled={!assets} onClick={()=>void exportImage(4000)}>High resolution · 4000 px</button>
+              <button onClick={()=>void exportImage(0)}>Color reference</button>
+            </div>
+            {([['psd','Layered PSD'],['zip','Layered PNG ZIP']] as const).map(([format,label])=><div key={format} className="export-group" role="group" aria-label={label}>
+              <span aria-hidden="true">{label}</span>
+              <button disabled={!assets} onClick={()=>void exportImage({format,size:1600})}>Standard · 1600 px</button>
+              <button disabled={!assets} onClick={()=>void exportImage({format,size:4000})}>High resolution · 4000 px</button>
+            </div>)}
           </div>}</div>
           <button className="primary" disabled={busy||!assets} onClick={()=>void storeProject()}>Save project</button>
         </>}

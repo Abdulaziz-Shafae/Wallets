@@ -33,6 +33,8 @@ The Pages frontend forwards `/api/*` to the Worker through a service binding. Th
 
 ## Artwork and storage
 
+Choose **Layered PSD** or **Layered PNG ZIP** from Studio's **Export** menu, then select **Standard** (1600 px) or **High resolution** (4000 px) on the longest side. Open the PSD as a new document. For the ZIP, import the three full-size PNGs at the same origin and stack them from bottom to top as `paint-colors.png`, `wallet-base.png`, and `top-mask.png`. The white background and paint cutouts are in Wallet Base.
+
 Keep Base and Top mask on the same pixel canvas. An alpha cutout in the mask marks the leather that can be painted. For a Base with a transparent background, the renderer measures its visible bounds. Match the wallet width-to-height ratio to those bounds for an exact physical fit. If the ratios differ, the artwork is centered inside the configured wallet dimensions while maintaining the photograph's proportions. An opaque Base is treated as a full rectangular silhouette.
 
 Project deletion removes Gallery and image-route access. Image objects are immutable and may be shared by duplicate projects. Replaced or unreferenced R2 objects are retained. Unsaved edits are in memory, and switching between Studio and Gallery keeps the open work in the current tab.
