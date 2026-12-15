@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type HuePath,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
+import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
 import {canvas,colorChart,download,drawArtwork,png} from './render'
 import {api} from './api'
 import {NumberField} from './controls'
@@ -74,9 +74,12 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
           onClick={()=>onChange({colorSpace:mode})}>{mode.toUpperCase()}</button>)}
       </div>
     </div>
-    {space!=='rgb'&&<label className="field">Hue path<select value={path} onChange={e=>onChange({huePath:e.target.value as HuePath})}>
-      <option value="shorter">Shorter path</option><option value="longer">Longer path</option>
-    </select></label>}
+    {space!=='rgb'&&<div className="field"><span id="hue-path-label">Hue path</span>
+      <div className="direction direction--two" role="group" aria-labelledby="hue-path-label">
+        {(['shorter','longer'] as const).map(option=><button type="button" key={option} aria-pressed={path===option}
+          onClick={()=>onChange({huePath:option})}>{titleCase(option)} path</button>)}
+      </div>
+    </div>}
   </div><div className="direction" aria-label="Gradient direction">
     {(['horizontal','vertical','diagonal'] as const).map(d=><button type="button" key={d} aria-pressed={settings.direction===d} onClick={()=>onChange({direction:d})}>{titleCase(d)}</button>)}
   </div><div className="gradient" ref={bar} style={{background:'linear-gradient(90deg, '+sorted(samples).map(stop=>stop.color+' '+stop.position+'%').join(',')+')'}}>
