@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type ColorSpace,type HuePath,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
+import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type HuePath,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
 import {canvas,colorChart,download,drawArtwork,png} from './render'
 import {api} from './api'
 import {NumberField} from './controls'
@@ -67,9 +67,13 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
     if(!positions.has(position))samples.push({position,color:sample(ordered,position,space,path)})
   }
   return <section><h2>Gradient</h2><div className="gradient-method">
-    <label className="field">Color mixing<select value={space} onChange={e=>onChange({colorSpace:e.target.value as ColorSpace})}>
-      <option value="rgb">RGB — Direct</option><option value="hsl">HSL — Hue wheel</option><option value="oklch">OKLCH — Perceptual</option>
-    </select></label>
+    <div className="field"><span id="color-mixing-label">Color mixing</span>
+      <div className="direction" role="group" aria-labelledby="color-mixing-label">
+        {(['rgb','hsl','oklch'] as const).map(mode=><button type="button" key={mode} aria-pressed={space===mode}
+          title={{rgb:'RGB — Direct',hsl:'HSL — Hue wheel',oklch:'OKLCH — Perceptual'}[mode]}
+          onClick={()=>onChange({colorSpace:mode})}>{mode.toUpperCase()}</button>)}
+      </div>
+    </div>
     {space!=='rgb'&&<label className="field">Hue path<select value={path} onChange={e=>onChange({huePath:e.target.value as HuePath})}>
       <option value="shorter">Shorter path</option><option value="longer">Longer path</option>
     </select></label>}
