@@ -61,12 +61,11 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
   const set=(i:number,patch:Partial<Stop>)=>onChange({stops:stops.map((s,j)=>i===j?{...s,...patch}:s)})
   const ordered=sorted(stops)
   const space=settings.colorSpace??'rgb',path=settings.huePath??'shorter'
-  const samples=Array.from({length:101},(_,i)=>sample(ordered,i,space,path)+' '+i+'%')
-  for(const position of new Set(ordered.map(s=>s.position))){
-    const at=ordered.filter(s=>s.position===position)
-    if(at.length>1||!Number.isInteger(position)) samples.push(...at.map(s=>s.color+' '+position+'%'))
+  const positions=new Set(ordered.map(stop=>stop.position))
+  const samples=[...ordered]
+  for(let position=0;position<=100;position++){
+    if(!positions.has(position))samples.push({position,color:sample(ordered,position,space,path)})
   }
-  samples.sort((a,b)=>parseFloat(a.split(' ')[1])-parseFloat(b.split(' ')[1]))
   return <section><h2>Gradient</h2><div className="gradient-method">
     <label className="field">Color mixing<select value={space} onChange={e=>onChange({colorSpace:e.target.value as ColorSpace})}>
       <option value="rgb">RGB — Direct</option><option value="hsl">HSL — Hue wheel</option><option value="oklch">OKLCH — Perceptual</option>
@@ -76,7 +75,7 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
     </select></label>}
   </div><div className="direction" aria-label="Gradient direction">
     {(['horizontal','vertical','diagonal'] as const).map(d=><button type="button" key={d} aria-pressed={settings.direction===d} onClick={()=>onChange({direction:d})}>{titleCase(d)}</button>)}
-  </div><div className="gradient" ref={bar} style={{background:'linear-gradient(90deg, '+samples.join(',')+')'}}>
+  </div><div className="gradient" ref={bar} style={{background:'linear-gradient(90deg, '+sorted(samples).map(stop=>stop.color+' '+stop.position+'%').join(',')+')'}}>
     {stops.map((stop,i)=><button type="button" role="slider" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stop.position} className="stop-marker" key={i} aria-label={'Color stop '+(i+1)+' position'} style={{left:stop.position+'%',background:stop.color}}
       onKeyDown={e=>{
         const positions:Record<string,number>={ArrowLeft:stop.position-1,ArrowDown:stop.position-1,ArrowRight:stop.position+1,ArrowUp:stop.position+1,Home:0,End:100}
