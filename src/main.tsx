@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
+import {defaults,hexPattern,layout,limits,measure,originalWallet,reverse,rgb,sample,sorted,type ColorSpace,type HuePath,type Measure,type Project,type Settings,type Stop,type WalletType} from './model'
 import {canvas,colorChart,download,drawArtwork,png} from './render'
 import {api} from './api'
 import {NumberField} from './controls'
@@ -60,13 +60,21 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
   const stops=settings.stops
   const set=(i:number,patch:Partial<Stop>)=>onChange({stops:stops.map((s,j)=>i===j?{...s,...patch}:s)})
   const ordered=sorted(stops)
-  const samples=Array.from({length:101},(_,i)=>sample(ordered,i)+' '+i+'%')
+  const space=settings.colorSpace??'rgb',path=settings.huePath??'shorter'
+  const samples=Array.from({length:101},(_,i)=>sample(ordered,i,space,path)+' '+i+'%')
   for(const position of new Set(ordered.map(s=>s.position))){
     const at=ordered.filter(s=>s.position===position)
     if(at.length>1||!Number.isInteger(position)) samples.push(...at.map(s=>s.color+' '+position+'%'))
   }
   samples.sort((a,b)=>parseFloat(a.split(' ')[1])-parseFloat(b.split(' ')[1]))
-  return <section><h2>Gradient</h2><div className="direction" aria-label="Gradient direction">
+  return <section><h2>Gradient</h2><div className="gradient-method">
+    <label className="field">Color mixing<select value={space} onChange={e=>onChange({colorSpace:e.target.value as ColorSpace})}>
+      <option value="rgb">RGB — Direct</option><option value="hsl">HSL — Hue wheel</option><option value="oklch">OKLCH — Perceptual</option>
+    </select></label>
+    {space!=='rgb'&&<label className="field">Hue path<select value={path} onChange={e=>onChange({huePath:e.target.value as HuePath})}>
+      <option value="shorter">Shorter path</option><option value="longer">Longer path</option>
+    </select></label>}
+  </div><div className="direction" aria-label="Gradient direction">
     {(['horizontal','vertical','diagonal'] as const).map(d=><button type="button" key={d} aria-pressed={settings.direction===d} onClick={()=>onChange({direction:d})}>{titleCase(d)}</button>)}
   </div><div className="gradient" ref={bar} style={{background:'linear-gradient(90deg, '+samples.join(',')+')'}}>
     {stops.map((stop,i)=><button type="button" role="slider" aria-valuemin={0} aria-valuemax={100} aria-valuenow={stop.position} className="stop-marker" key={i} aria-label={'Color stop '+(i+1)+' position'} style={{left:stop.position+'%',background:stop.color}}
@@ -94,7 +102,7 @@ function GradientEditor({settings,onChange}:{settings:Settings;onChange:(patch:P
       let index=1
       for(let j=2;j<points.length;j++) if(points[j]-points[j-1]>points[index]-points[index-1])index=j
       const position=(points[index]+points[index-1])/2
-      onChange({stops:[...stops,{position,color:sample(ordered,position)}]})
+      onChange({stops:[...stops,{position,color:sample(ordered,position,space,path)}]})
     }}>Add stop</Button><button onClick={()=>onChange({stops:reverse(stops)})}>Reverse</button>
   </div></section>
 }

@@ -341,3 +341,6 @@ dialog .actions { justify-content: flex-end; margin-top: 18px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.gradient-method { display: grid; gap: 9px; margin-bottom: 12px; }
+.gradient-method select { width: 100%; min-width: 0; }

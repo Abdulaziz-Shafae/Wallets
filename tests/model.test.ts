@@ -56,3 +56,31 @@ test('provided PNG image files report aligned dimensions and corrupt headers fai
     assert.equal(imageInfo(data.buffer.slice(0,100)),null)
   }
 })
+
+test('color spaces preserve endpoints and choose different hue paths',()=>{
+  const stops=[{position:0,color:'#FF0000'},{position:100,color:'#0000FF'}]
+  assert.equal(sample(stops,50),'#800080')
+  assert.equal(sample(stops,50,'hsl','shorter'),'#FF00FF')
+  assert.equal(sample(stops,50,'hsl','longer'),'#00FF00')
+  for(const space of ['rgb','hsl','oklch'] as const){
+    for(const path of ['shorter','longer'] as const){
+      assert.equal(sample(stops,0,space,path),'#FF0000')
+      assert.equal(sample(stops,100,space,path),'#0000FF')
+      for(let i=0;i<=100;i++)assert.match(sample(stops,i,space,path),/^#[0-9A-F]{6}$/)
+    }
+  }
+  assert.notEqual(sample(stops,50,'oklch','shorter'),sample(stops,50,'oklch','longer'))
+  assert.notEqual(sample(stops,50,'oklch','shorter'),sample(stops,50))
+})
+test('gradient method persists in settings and drives layout; old settings remain valid',()=>{
+  const {colorSpace,huePath,...legacy}=defaults
+  assert.ok(validSettings(legacy))
+  assert.deepEqual(layout(legacy),layout(defaults))
+  assert.equal(validSettings({...defaults,colorSpace:'unknown'}),false)
+  assert.equal(validSettings({...defaults,huePath:'unknown'}),false)
+  const stops=[{position:0,color:'#FF0000'},{position:100,color:'#0000FF'}]
+  const s={...defaults,rows:1,columns:3,direction:'horizontal' as const,stops,colorSpace:'hsl' as const,huePath:'longer' as const}
+  assert.ok(validSettings(s))
+  assert.equal(layout(s).wallets[1].color,'#00FF00')
+  assert.equal(sample([{position:0,color:'#808080'},{position:100,color:'#0000FF'}],50,'hsl','longer'),sample([{position:0,color:'#808080'},{position:100,color:'#0000FF'}],50,'hsl','shorter'))
+})
