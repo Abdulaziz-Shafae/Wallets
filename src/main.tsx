@@ -10,12 +10,11 @@ import type {LayeredExportOption} from './layeredExport'
 import {afterDialogClose,Button,Icon,Menu} from './ui'
 import {useSceneMotion} from './motion'
 import {clearWalletAssets,prepareWalletAssets,useWalletAssets} from './walletAssets'
+import {readRoute,routeHref,type Page} from './routes'
 import './style.css'
 
 const titleCase=(text:string)=>text.charAt(0).toUpperCase()+text.slice(1)
 const brandMark=<img className="brand-icon" src="/favicon.svg?v=2" width={27} height={27} alt=""/>
-type Page='gallery'|'studio'|'new'
-const readPage=():Page=>location.pathname==='/studio'?'studio':location.pathname==='/new'?'new':'gallery'
 type Theme='light'|'dark'|'system'
 type DialogRequest={title:string;action:string;name?:string;resolve:(value:string|null)=>void}
 
@@ -121,9 +120,11 @@ function App(){
     setTheme(value)
     try{localStorage.setItem('wallet-grid-theme',value)}catch{}
   }}/>
-  const {frame,scene,move}=useSceneMotion(readPage,{duration:190,distance:8})
+  const {frame,scene,move}=useSceneMotion(()=>readRoute(location,true).page,{duration:190,distance:8})
   const page=scene.active
   const [auth,setAuth]=useState<boolean|null>(null)
+  const [restoring,setRestoring]=useState(true)
+  const routeRequest=useRef(0)
   const [password,setPassword]=useState('')
   const [settings,setSettings]=useState<Settings>(defaults)
   const [name,setName]=useState('Untitled artwork')
@@ -146,7 +147,7 @@ function App(){
   const maskKey=walletOverride?walletOverride.mask:current?.mask??null
   const walletId=walletOverride?walletOverride.id:current?.wallet_id
   const baseSrc=baseObject||imageUrl(baseKey,baseDefault), maskSrc=maskObject||imageUrl(maskKey,maskDefault)
-  const {assets,error:assetError}=useWalletAssets(baseSrc,maskSrc,!!auth)
+  const {assets,error:assetError}=useWalletAssets(baseSrc,maskSrc,!!auth&&!restoring)
   const imageError=assetError?errorText(assetError):''
   const signature=JSON.stringify([settings,name])
   const dirty=signature!==(saved||JSON.stringify([defaults,'Untitled artwork']))||!!base||!!mask||!!walletOverride
@@ -158,13 +159,13 @@ function App(){
 
   useEffect(()=>{
     api('/session').then(()=>setAuth(true)).catch(e=>{setAuth(false);if(e.message!=='Sign in required.')setError(errorText(e))})
-    const expired=()=>{clearWalletAssets();setAuth(false);setError('Your session expired. Sign in again to continue editing.')}
+    const expired=()=>{routeRequest.current++;clearWalletAssets();setAuth(false);setError('Your session expired. Sign in again to continue editing.')}
     addEventListener('wallet-session-expired',expired)
     return ()=>removeEventListener('wallet-session-expired',expired)
   },[])
   useLayoutEffect(()=>{
     const el=stage.current, artwork=preview.current
-    if(page!=='studio'||!el||!artwork||!assets)return
+    if(restoring||page!=='studio'||!el||!artwork||!assets)return
     let drawnSize=0
     const paint=()=>{
       const style=getComputedStyle(el)
@@ -188,7 +189,7 @@ function App(){
       observer.disconnect()
       window.removeEventListener('resize',paint)
     }
-  },[assets,settings,page,selected])
+  },[assets,settings,page,selected,restoring])
   useEffect(()=>{
     if(!dirty)return
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''}
@@ -206,22 +207,49 @@ function App(){
   useLayoutEffect(()=>{
     window.scrollTo(0,0)
     frame.current?.querySelector<HTMLElement>('[data-scene="active"] h1')?.focus({preventScroll:true})
-  },[page,auth])
+  },[page,auth,restoring])
   useEffect(()=>{
     if(!message)return
     const timer=window.setTimeout(()=>setMessage(''),3500)
     return ()=>window.clearTimeout(timer)
   },[message])
   useEffect(()=>{
-    const route=()=>{move(readPage(),-1,true);setError('');setMessage('')}
+    if(auth)void restoreRoute(true)
+    return ()=>{routeRequest.current++}
+  },[auth])
+  useEffect(()=>{
+    if(!auth)return
+    const route=()=>{void restoreRoute()}
     addEventListener('popstate',route)
     return ()=>removeEventListener('popstate',route)
-  },[])
+  })
 
-  function navigate(view:Page,replace=false){
-    if(location.pathname!=='/'+view)history[replace?'replaceState':'pushState']({},'','/'+view)
+  function navigate(view:Page,replace=false,projectId=current?.id){
+    const href=routeHref(view,projectId)
+    if(href==='/gallery')view='gallery'
+    routeRequest.current++
+    if(location.pathname+location.search!==href)history[replace?'replaceState':'pushState']({},'',href)
     move(view,view==='gallery'?-1:1,true)
-    setError('');setMessage('')
+    setRestoring(false);setError('');setMessage('')
+  }
+  async function restoreRoute(fresh=false){
+    const route=readRoute(location,fresh)
+    if(route.page!=='studio'){navigate(route.page,true);return}
+    if(current?.id===route.projectId){navigate('studio',true,route.projectId);return}
+    // Back/Forward can select a different project. Protect any active edits.
+    if(!fresh&&dirty&&!window.confirm('Discard unsaved changes to this artwork?')){
+      navigate(page,true);return
+    }
+    const request=++routeRequest.current
+    setRestoring(true)
+    try{
+      const project=await api<Project>('/projects/'+encodeURIComponent(route.projectId))
+      if(request===routeRequest.current)loadProject(project,true)
+    }catch(e){
+      if(request!==routeRequest.current)return
+      navigate('gallery',true)
+      setError('Could not reopen the project. '+errorText(e))
+    }
   }
   function ask(title:string,action:string,name?:string){
     return new Promise<string|null>(resolve=>setDialog({title,action,name,resolve}))
@@ -235,10 +263,10 @@ function App(){
       loadProject(project)
     })
   }
-  function loadProject(project:Project){
+  function loadProject(project:Project,replace=false){
     const {settings:s,name:title}=project
     setSettings(s);setName(title);setCurrent(project);setSaved(JSON.stringify([s,title]))
-    setBase(null);setMask(null);setWalletOverride(null);setSelected(0);navigate('studio')
+    setBase(null);setMask(null);setWalletOverride(null);setSelected(0);navigate('studio',replace,project.id)
   }
   async function newProject(){
     if(await mayReplace())navigate('new')
@@ -269,7 +297,7 @@ function App(){
       const existing=!asNew&&current
       const p=await api<Project>(existing?'/projects/'+existing.id:'/projects',existing?'PUT':'POST',form)
       setCurrent(p);setName(p.name);setSaved(JSON.stringify([p.settings,p.name]))
-      setBase(null);setMask(null);setWalletOverride(null);setMessage('Project saved.')
+      setBase(null);setMask(null);setWalletOverride(null);navigate('studio',true,p.id);setMessage('Project saved.')
     })
   }
   async function projectAction(project:Project,action:'rename'|'duplicate'|'delete'){
@@ -328,12 +356,13 @@ function App(){
       <Button className="primary" pending={busy} icon="forward">{busy?'Signing in…':'Sign in'}</Button>
     </form>{error&&<p role="alert" className="error">{error}</p>}</div></main></div>
 
+  if(restoring)return <div className="session-state" role="status"><span className="spinner"/>Opening project…</div>
   return <>
     <header className="header"><div className="header-inner">
       <a className="brand" href="/gallery" onClick={e=>{e.preventDefault();navigate('gallery')}}>{brandMark}Wallet Grid</a>
       <nav aria-label="Main">
         <a href="/gallery" aria-current={page==='gallery'?'page':undefined} onClick={e=>{e.preventDefault();navigate('gallery')}}><Icon name="grid"/>Gallery</a>
-        <a href="/studio" aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}><Icon name="studio"/>Studio</a>
+        <a href={routeHref('studio',current?.id)} aria-current={page==='studio'?'page':undefined} onClick={e=>{e.preventDefault();navigate('studio')}}><Icon name="studio"/>Studio</a>
         {page==='new'&&<a href="/new" aria-current="page" onClick={e=>e.preventDefault()}><Icon name="plus"/>New project</a>}
       </nav>
       <div className="header-actions">
